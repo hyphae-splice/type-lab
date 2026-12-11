@@ -1,0 +1,400 @@
+<div class="wrap">
+  <header class="top">
+    <h1>Automata Type Lab</h1>
+    <p class="lede">Each letter starts as a skeleton traced from a font and grows by a cellular automaton inside a band around that skeleton. After every generation a reader checks that the letter still reads as itself; growth that makes it less legible than the floor is refused.</p>
+  </header>
+
+  <section class="specimen" aria-label="Specimen">
+    <canvas id="specCanvas" role="img" aria-label="Specimen text set in the grown typeface"></canvas>
+    <div class="transport">
+      <button id="play" type="button" class="primary">Pause</button>
+      <button id="stepBtn" type="button">Step one generation</button>
+      <button id="restart" type="button">Restart growth</button>
+      <button id="undoBtn" type="button" disabled>Undo regrow</button>
+      <button id="redoBtn" type="button" disabled>Redo</button>
+      <div class="speed"><label for="speed">Speed</label><input id="speed" type="range" min="1" max="31" step="1" value="8"><output id="speedOut"></output></div>
+      <span id="genNow" role="status"></span>
+    </div>
+    <details class="sub-grp" id="paramsBox">
+      <summary>Reshape after growth</summary>
+      <div class="params" id="params" aria-label="Shape parameters">
+        <div class="ctl"><div class="row"><label for="pGrow">Growth</label><output id="pGrowOut"></output></div><input id="pGrow" type="range" min="0" max="100" step="1" value="100"></div>
+        <div class="ctl"><div class="row"><label for="pSize">Cell size</label><output id="pSizeOut"></output></div><input id="pSize" type="range" min="30" max="100" step="1" value="100"></div>
+        <div class="ctl"><div class="row"><label for="pRound">Roundness</label><output id="pRoundOut"></output></div><input id="pRound" type="range" min="0" max="100" step="1" value="0"></div>
+        <div class="ctl"><div class="row"><label for="pWidth">Width</label><output id="pWidthOut"></output></div><input id="pWidth" type="range" min="70" max="130" step="1" value="100"></div>
+        <div class="ctl"><div class="row"><label for="pSlant">Slant</label><output id="pSlantOut"></output></div><input id="pSlant" type="range" min="0" max="12" step="0.5" value="0"></div>
+        <div class="ctl"><div class="row"><label for="pFacet">Facets</label><output id="pFacetOut"></output></div><input id="pFacet" type="range" min="0" max="100" step="1" value="0"></div>
+        <div class="pbtns"><button id="animGrow" type="button">Animate growth</button><button id="resetPar" type="button">Reset shape</button></div>
+      </div>
+      <p class="sub">These reshape the grown letters without regrowing them, in the specimen and the font file. Facets simplify each outline into flat-sided polygons and turn bulbs into polygons; while facets are on, Roundness becomes Round corners and softens each facet corner. The glyph cards show the raw growth.</p>
+    </details>
+    <div class="specbar">
+      <input id="specText" type="text" value="Grown not drawn 2026" maxlength="120" aria-label="Specimen text">
+      <button id="copySvg" type="button">Copy specimen SVG</button>
+      <button id="copyJson" type="button">Copy glyph bitmaps (JSON)</button>
+    </div>
+    <p class="sub" id="wordMsg" role="status"></p>
+    <div id="copyMsg" role="status"></div>
+  </section>
+
+  <div class="bench">
+    <form class="controls" id="controls" autocomplete="off">
+      <div class="projrow">
+        <div class="presetline"><label for="presetSel">Preset</label><select id="presetSel"></select></div>
+        <div class="btnrow"><button type="button" id="presetSave">Save as preset…</button><button type="button" id="presetDel" disabled>Delete preset</button></div>
+        <div class="btnrow" id="presetNameRow" hidden><input id="presetName" type="text" maxlength="40" placeholder="Preset name" aria-label="Preset name"><button type="button" id="presetOk">Save</button><button type="button" id="presetCancel">Cancel</button></div>
+        <div class="btnrow"><button type="button" id="projSave">Save project</button><button type="button" id="projOpen">Open project…</button><input id="projFile" type="file" accept=".json,application/json" hidden></div>
+        <p class="sub" id="projMsg" role="status"></p>
+      </div>
+      <div class="scope">
+        <label for="scope">Apply changes to</label>
+        <select id="scope">
+          <option value="all">All letters</option>
+          <option value="upper">Capitals only</option>
+          <option value="lower">Lowercase only</option>
+          <option value="other">Digits and punctuation only</option>
+        </select>
+        <p class="sub">Everything else keeps its current growth, so you can mix automata: grow capitals with one model and lowercase with another. Click any glyph card to regrow, lock or edit one letter.</p>
+      </div>
+
+      <details class="grp" open>
+        <summary>Automaton</summary>
+        <div class="grp-body">
+          <div class="chips" id="model" role="group" aria-label="Automaton"></div>
+          <div class="ctl">
+            <label for="gridSel">Grid</label>
+            <select id="gridSel">
+              <option value="32">32 × 40 cells (pixel)</option>
+              <option value="64" selected>64 × 80 cells</option>
+              <option value="96">96 × 120 cells (slower)</option>
+              <option value="128">128 × 160 cells (slowest)</option>
+            </select>
+          </div>
+          <div class="ctl">
+            <div class="row"><label for="gens">Generations</label><output id="gensOut"></output></div>
+            <input id="gens" type="range" min="0" max="60" step="1" value="24">
+          </div>
+          <details class="sub-grp">
+            <summary>Model settings</summary>
+        <div id="conwayPanel" class="panel">
+              <p class="sub">Born with 3 neighbours, survives with 2 or 3. Frozen skeleton cells keep feeding it, so Life churns inside the band instead of dying out.</p>
+            </div>
+
+            <div id="lifePanel" class="panel">
+              <div class="chips small" id="presets" role="group" aria-label="Rule presets"></div>
+              <div>
+                <div class="rule" id="ruleB" role="group" aria-label="Born with this many neighbours"><span>Born</span></div>
+                <div class="rule" id="ruleS" role="group" aria-label="Survives with this many neighbours" style="margin-top:3px"><span>Lives</span></div>
+                <p class="sub" style="margin-top:5px">Neighbour counts, 0 to 8. Rules that survive with 1 or 2 neighbours keep thin strokes alive.</p>
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="birth">Birth rate</label><output id="birthOut"></output></div>
+                <input id="birth" type="range" min="5" max="100" step="1" value="45">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="decay">Decay</label><output id="decayOut"></output></div>
+                <input id="decay" type="range" min="0" max="100" step="1" value="60">
+              </div>
+            </div>
+
+            <div id="leniaPanel" class="panel">
+              <div class="ctl">
+                <div class="row"><label for="lR">Kernel radius</label><output id="lROut"></output></div>
+                <input id="lR" type="range" min="2" max="10" step="1" value="3">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="lMu">Growth centre μ</label><output id="lMuOut"></output></div>
+                <input id="lMu" type="range" min="4" max="40" step="1" value="18">
+                <small>Neighbourhood density where cells grow fastest.</small>
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="lSig">Growth width σ</label><output id="lSigOut"></output></div>
+                <input id="lSig" type="range" min="1" max="12" step="1" value="5">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="lDt">Time step</label><output id="lDtOut"></output></div>
+                <input id="lDt" type="range" min="5" max="40" step="5" value="15">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="lThr">Ink threshold</label><output id="lThrOut"></output></div>
+                <input id="lThr" type="range" min="10" max="90" step="5" value="50">
+                <small>Field value that counts as ink. Lower gives heavier letters.</small>
+              </div>
+            </div>
+
+            <div id="bulbsPanel" class="panel">
+              <p class="sub">Bulbs are set along the skeleton, then each generation buds new touching bulbs inside the growth band, like a marquee sign.</p>
+              <div class="ctl">
+                <div class="row"><label for="bSize">Bulb size</label><output id="bSizeOut"></output></div>
+                <input id="bSize" type="range" min="0.6" max="5" step="0.1" value="2.2">
+                <small>Radius of an average bulb.</small>
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="bVar">Size variation</label><output id="bVarOut"></output></div>
+                <input id="bVar" type="range" min="0" max="60" step="1" value="22">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="bGap">Gap between bulbs</label><output id="bGapOut"></output></div>
+                <input id="bGap" type="range" min="0" max="80" step="1" value="8">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="bSpawn">Budding</label><output id="bSpawnOut"></output></div>
+                <input id="bSpawn" type="range" min="0" max="100" step="1" value="50">
+                <small>Chance each bulb buds a neighbour per generation.</small>
+              </div>
+            </div>
+
+            <div id="rdPanel" class="panel">
+              <p class="sub">Gray–Scott chemistry seeded on the skeleton. Inside a letter it reshapes the stroke itself: swelling, ball terminals, halos.</p>
+              <div class="chips small" id="rdPresets" role="group" aria-label="Reaction-diffusion presets"></div>
+              <div class="ctl">
+                <div class="row"><label for="rF">Feed rate</label><output id="rFOut"></output></div>
+                <input id="rF" type="range" min="10" max="90" step="1" value="55">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="rK">Kill rate</label><output id="rKOut"></output></div>
+                <input id="rK" type="range" min="45" max="70" step="1" value="62">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="rSub">Steps per generation</label><output id="rSubOut"></output></div>
+                <input id="rSub" type="range" min="4" max="40" step="1" value="24">
+              </div>
+              <div class="ctl">
+                <div class="row"><label for="rThr">Ink threshold</label><output id="rThrOut"></output></div>
+                <input id="rThr" type="range" min="10" max="60" step="5" value="30">
+              </div>
+            </div>
+          </details>
+        </div>
+      </details>
+
+      <details class="grp">
+        <summary>Shape</summary>
+        <div class="grp-body">
+          <div class="ctl">
+            <div class="row"><label for="band">Growth band</label><output id="bandOut"></output></div>
+            <input id="band" type="range" min="1" max="32" step="0.5" value="8">
+            <small>How far from the skeleton cells may grow. This sets the heaviest possible stroke.</small>
+          </div>
+          <div class="ctl">
+            <div class="row"><label for="contrast">Contrast</label><output id="contrastOut"></output></div>
+            <input id="contrast" type="range" min="0" max="90" step="5" value="0">
+            <small>Gives strokes along the stress more room to grow than strokes across it, for thick and thin strokes.</small>
+          </div>
+          <div class="ctl">
+            <div class="row"><label for="stress">Stress angle</label><output id="stressOut"></output></div>
+            <input id="stress" type="range" min="-45" max="45" step="5" value="0">
+          </div>
+          <div class="ctl">
+            <div class="row"><label for="target">Stop at stroke weight</label><output id="targetOut"></output></div>
+            <input id="target" type="range" min="0" max="48" step="1" value="0">
+          </div>
+          <div class="ctl" id="chaosCtl">
+            <div class="row"><label for="chaos">Chaos</label><output id="chaosOut"></output></div>
+            <input id="chaos" type="range" min="0" max="40" step="1" value="8">
+            <small>Random births, deaths and noise. Alternates need some chaos to differ.</small>
+          </div>
+          <div class="ctl" id="grainCtl">
+            <div class="row"><label for="grain">Grain</label><output id="grainOut"></output></div>
+            <input id="grain" type="range" min="-100" max="100" step="5" value="0">
+          </div>
+          <label class="check"><input id="anchor" type="checkbox" checked><span>Skeleton cells never die</span></label>
+          <label class="check"><input id="sym" type="checkbox"><span>Mirror symmetric letters</span></label>
+        </div>
+      </details>
+
+      <details class="grp">
+        <summary>Legibility</summary>
+        <div class="grp-body">
+          <div class="ctl">
+            <div class="row"><label for="floor">Legibility floor</label><output id="floorOut"></output></div>
+            <input id="floor" type="range" min="0" max="100" step="1" value="60">
+            <small>How clearly the intended letter must beat its nearest lookalike. 0 lets the automaton run unchecked.</small>
+          </div>
+          <div class="ctl">
+            <div class="row"><label for="attempts">Attempts per generation</label><output id="attemptsOut"></output></div>
+            <input id="attempts" type="range" min="1" max="10" step="1" value="5">
+            <small>When a step is refused, smaller steps are tried before giving up on that generation.</small>
+          </div>
+          <div class="ctl">
+            <div class="row"><label for="patience">Patience</label><output id="patienceOut"></output></div>
+            <input id="patience" type="range" min="0" max="8" step="1" value="4">
+            <small>Refused generations a letter may sit out before it is held.</small>
+          </div>
+          <div class="ctl">
+            <div class="row"><label for="rescue">Rescue failing letters</label><output id="rescueOut"></output></div>
+            <input id="rescue" type="range" min="0" max="6" step="1" value="2">
+            <small>Letters that end misread, below the floor, or held early are regrown with new random seeds; the best attempt is kept.</small>
+          </div>
+          <label class="check"><input id="wordGrow" type="checkbox"><span>Check letters between neighbours while growing</span></label>
+          <details class="sub-grp">
+            <summary>Readers</summary>
+            <label class="check"><input id="rNeural" type="checkbox" checked><span>Neural reader (trained on 214 fonts)</span></label>
+            <label class="check"><input id="rTemplate" type="checkbox" checked><span>Template matcher</span></label>
+            <label class="check"><input id="rTess" type="checkbox"><span>Tesseract OCR (slow)</span></label>
+            <p class="sub" id="tessMsg" role="status"></p>
+            <div class="chips" id="combine" role="group" aria-label="Combine readers"></div>
+            <label class="check"><input id="normalise" type="checkbox" checked><span>Score against the seed font</span></label>
+            <label class="check"><input id="topo" type="checkbox" checked><span>Penalise closed counters</span></label>
+          </details>
+        </div>
+      </details>
+
+      <details class="grp">
+        <summary>Skeleton</summary>
+        <div class="grp-body">
+          <div class="ctl">
+            <label for="seedFont">Skeleton font</label>
+            <select id="seedFont"></select>
+            <button id="uploadBtn" type="button">Upload a font…</button><input id="uploadFile" type="file" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" hidden>
+            <p class="sub" id="seedCredit" role="status"></p>
+          </div>
+          <div class="ctl">
+            <label for="seedType">Seed type</label>
+            <select id="seedType">
+              <option>Centreline</option><option>Outline</option><option>Stripes</option><option>Points</option><option>Solid</option>
+            </select>
+            <small>What the automaton starts from. Solid pins only the centreline and suits Life-like rules.</small>
+          </div>
+          <div class="ctl">
+            <label for="charset">Characters</label>
+            <select id="charset">
+              <option value="basic">Basic: A–Z, a–z, 0–9, punctuation (74)</option>
+              <option value="latin1">Latin-1: adds accented letters and symbols</option>
+            </select>
+          </div>
+          <div class="ctl" id="weightCtl">
+            <div class="row"><label for="weight">Skeleton weight</label><output id="weightOut"></output></div>
+            <input id="weight" type="range" min="1" max="3" step="1" value="2">
+          </div>
+          <div class="ctl">
+            <div class="row"><label for="prune">Prune spurs</label><output id="pruneOut"></output></div>
+            <input id="prune" type="range" min="0" max="20" step="1" value="0">
+          </div>
+          <div class="ctl">
+            <label for="seed">Random seed</label>
+            <div class="seedrow"><input id="seed" type="number" min="0" max="999999" step="1" value="1970"><button id="reroll" type="button">Reroll</button></div>
+          </div>
+        </div>
+      </details>
+
+      <details class="grp">
+        <summary>Proportions</summary>
+        <div class="grp-body">
+          <p class="sub">Reshape the skeletons before growth.</p>
+          <div class="ctl"><div class="row"><label for="propXh">x-height</label><output id="propXhOut"></output></div><input id="propXh" type="range" min="70" max="140" step="1" value="100"></div>
+          <div class="ctl"><div class="row"><label for="propAsc">Ascenders</label><output id="propAscOut"></output></div><input id="propAsc" type="range" min="50" max="150" step="1" value="100"></div>
+          <div class="ctl"><div class="row"><label for="propDesc">Descenders</label><output id="propDescOut"></output></div><input id="propDesc" type="range" min="50" max="150" step="1" value="100"></div>
+          <div class="ctl"><div class="row"><label for="propCap">Cap height</label><output id="propCapOut"></output></div><input id="propCap" type="range" min="75" max="120" step="1" value="100"></div>
+          <div class="ctl"><div class="row"><label for="propWid">Width</label><output id="propWidOut"></output></div><input id="propWid" type="range" min="65" max="140" step="1" value="100"></div>
+          <div class="seedrow"><button id="resetProp" type="button">Reset proportions</button></div>
+        </div>
+      </details>
+
+      <details class="grp">
+        <summary>Display</summary>
+        <div class="grp-body">
+          <div class="chips" id="style" role="group" aria-label="Cell shape"></div>
+          <label class="check"><input id="showSeed" type="checkbox" checked><span>Tint the skeleton in the glyph cards</span></label>
+          <label class="check"><input id="pinPreview" type="checkbox" checked><span>On small screens, pin a preview at the top while you adjust</span></label>
+        </div>
+      </details>
+    </form>
+
+    <section class="results">
+      <div class="tiles">
+        <div class="tile"><b id="tConf">–</b><span>mean legibility</span></div>
+        <div class="tile"><b id="tRead">–</b><span>glyphs read correctly</span></div>
+        <div class="tile"><b id="tHeld">–</b><span>held by the reader</span></div>
+        <div class="tile"><b id="tWeight">–</b><span>mean stroke weight</span></div>
+      </div>
+
+      <section class="export" aria-label="Font file">
+        <h2>Font file</h2>
+        <div class="field">
+          <label class="lbl" for="fontName">Family name</label>
+          <input id="fontName" type="text" maxlength="40" placeholder="">
+        </div>
+        <div class="field">
+          <span class="lbl">Format</span>
+          <div class="chips" id="format" role="group" aria-label="Font format"></div>
+        </div>
+        <div class="actions">
+          <button id="tryFont" type="button">Try the font here</button>
+          <button id="dlFont" type="button" class="primary" disabled>Download font (.ttf)</button>
+          <button id="dlFamily" type="button" disabled>Download family (.zip)</button>
+          <span id="exportMsg" role="status"></span>
+        </div>
+        <p class="sub" id="sizeNote" role="status" style="grid-column:1/-1"></p>
+        <details class="sub-grp wide">
+          <summary>More font options</summary>
+          <div class="export-more">
+            <div class="field">
+              <label class="lbl" for="licence">Licence</label>
+              <select id="licence"><option value="ofl">SIL Open Font License 1.1</option><option value="cc0">CC0 public domain</option></select>
+            </div>
+            <div class="field">
+              <div class="ctl">
+                <div class="row"><label for="variants" class="lbl">Alternates per letter</label><output id="variantsOut"></output></div>
+                <input id="variants" type="range" min="1" max="4" step="1" value="3">
+              </div>
+            </div>
+            <div class="field">
+              <div class="ctl">
+                <div class="row"><label for="spacing" class="lbl">Spacing</label><output id="spacingOut"></output></div>
+                <input id="spacing" type="range" min="2" max="16" step="0.5" value="7">
+              </div>
+            </div>
+            <div class="field" id="axesField" hidden>
+              <span class="lbl">Variable axes</span>
+              <label class="check"><input id="axGrow" type="checkbox" checked><span>Growth</span></label>
+              <label class="check"><input id="axSize" type="checkbox" checked><span>Cell size</span></label>
+              <label class="check"><input id="axRound" type="checkbox"><span>Roundness</span></label>
+              <label class="check"><input id="axWidth" type="checkbox" checked><span>Width</span></label>
+              <label class="check"><input id="axSlant" type="checkbox" checked><span>Slant</span></label>
+              <label class="check"><input id="varAlts" type="checkbox"><span>Include alternates (much larger file)</span></label>
+            </div>
+            <div class="field">
+              <label class="check"><input id="kern" type="checkbox" checked><span>Kerning</span></label>
+              <label class="check"><input id="loosen" type="checkbox" checked><span>Fix letters that crowd their neighbours (loosen spacing, then regrow)</span></label>
+              <label class="check"><input id="colour" type="checkbox"><span>Colour layers (skeleton in accent)</span></label>
+            </div>
+            <p class="sub" id="formatNote" style="grid-column:1/-1"></p>
+          </div>
+        </details>
+        <div class="sample" id="sampleWrap" hidden>
+          <div id="fontSample" contenteditable="true" spellcheck="false" aria-label="Type to test the font">Grown not drawn</div>
+          <p class="sub" id="sampleMsg"></p>
+          <details class="sub-grp" open><summary>Proof sheet</summary><div class="proof" id="proof"></div></details>
+        </div>
+      </section>
+
+      <div class="headrow"><h2>Glyph cultures</h2></div>
+      <div class="legend">
+        <span><i style="background:var(--good)"></i>read correctly, above the floor</span>
+        <span><i style="background:var(--warn)"></i>read correctly, below the floor</span>
+        <span><i style="background:var(--bad)"></i>misread</span>
+        <span>Click a card to regrow, lock or edit that letter.</span>
+      </div>
+      <div class="grid" id="grid"></div>
+      <p class="foot">Legibility is scored on a blurred 16 × 20 copy of each glyph, close to the coarse detail people use to recognise letters, so fine cell texture is not penalised. Each reader reports how far the intended letter's probability beats the best other letter. The neural reader is a small network trained on 214 fonts grown with these automata; the template matcher compares against your system fonts; Tesseract reads each glyph as a word. Lookalikes that fonts share (I l 1, O 0 o, C c and similar) count as one answer. Alternates cycle as you type through the font's contextual alternates feature, and the specimen above shows the same cycling and spacing as the font file.</p>
+      <p class="foot">Bundled skeleton fonts, subset and renamed for this page: Poppins, Inter, Carlito and Caladea (SIL Open Font License 1.1); TeX Gyre Schola, Bonum, Cursor and Chorus (GUST Font License); GNU Unifont (SIL OFL 1.1 or GPL 2+ with font exception).</p>
+    </section>
+  </div>
+</div>
+<div class="inspector" id="inspector" hidden>
+  <div class="insp-card" role="dialog" aria-modal="true" aria-labelledby="inspTitle">
+    <div class="insp-head"><h3 id="inspTitle">Letter</h3><button id="inspClose" type="button">Close</button></div>
+    <canvas id="inspCanvas" aria-label="Enlarged letter"></canvas>
+    <p class="sub" id="inspInfo"></p>
+    <div class="insp-actions">
+      <button id="inspRegrow" type="button" class="primary">Regrow this letter</button>
+      <button id="inspLock" type="button" aria-pressed="false">Lock</button>
+      <button id="inspEdit" type="button" aria-pressed="false">Edit cells</button>
+      <button id="inspUndo" type="button" disabled>Undo edits</button>
+    </div>
+    <p class="sub" id="inspHelp">Regrow uses the current settings, so you can switch automaton and regrow single letters. Locked letters keep their shape when you change settings. In edit mode, click or drag to add or remove cells. Edits apply to every alternate of the letter and grow in with the Growth slider.</p>
+  </div>
+</div>
+
+<div class="mini" id="miniSpec" hidden><canvas id="miniCanvas" aria-label="Pinned preview of the specimen; tap to scroll back to it"></canvas><button id="miniHide" type="button" aria-label="Hide the pinned preview">×</button></div>

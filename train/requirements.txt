@@ -1,0 +1,6 @@
+numpy
+pillow
+scikit-image
+scipy
+scikit-learn
+fonttools

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+train/*.npz
+train/*.pkl
+train/parity_*.npy
+.DS_Store
