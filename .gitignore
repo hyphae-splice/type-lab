@@ -4,3 +4,9 @@ train/*.npz
 train/*.pkl
 train/parity_*.npy
 .DS_Store
+train/distill/*.npz
+train/distill/*.npy
+train/distill/*.pt
+train/distill/*.log
+train/distill/student.json
+train/distill/nca.json

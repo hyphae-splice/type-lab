@@ -10,6 +10,26 @@ thinned to a one-cell centreline with Zhang–Suen thinning (`thin`), and short 
 pruned (`prune`). The seed type then decides what the automaton starts from: the centreline, the
 outline of the filled letter, horizontal stripes, sparse points, or the solid letter.
 
+### Wild skeletons
+
+With *Skeleton source* set to mutated or wild, `skelRaster` returns a searched skeleton instead of the font
+letter, before thinning, so everything downstream is unchanged. Skeletons are stored in unit coordinates
+as joints and strokes:
+
+- **Mutated** (`skelGraph`). The font skeleton's end and branch pixels become shared joints, and the
+  pixel runs between them become strokes, simplified with Douglas–Peucker. A mutation moves a joint
+  (within a radius that grows with *How far to mutate*), moves or inserts a bend, or drops a short stroke.
+  The score rewards readability, capped so that clearer is not endlessly better, plus novelty
+  (1 minus the overlap with the original drawing).
+- **Wild.** 1 to 6 quadratic pen strokes start at random in the letter's box. A mutation nudges a control
+  point (curviness limits how far the middle point leaves the chord), adds, removes or moves a stroke.
+  The score rewards readability and penalises extra strokes.
+
+Both are hill-climbed with the custom reader (`searchLetter`), with several restarts per letter. The
+template matcher's confidence is subtracted when *Push away from known fonts* is on. Distinct
+candidates are kept, every enabled reader votes on them (`verifyCandidate`), and the picker shows them
+ranked by votes. Stroke weight, curviness and lean are drawn the same way for every letter (`renderSkel`).
+
 The grid is W × 5W/4 cells (32 × 40 up to 128 × 160). The baseline sits at 15/16 of the width
 (`BASE`), and one cell is `U` font units (40 down to 10), so the em is always 1200 units.
 
@@ -30,6 +50,7 @@ Each model proposes the next generation for every letter (`propose`):
 | Lenia | continuous field | ring-kernel convolution, Gaussian growth function (μ, σ), time step dt; ink where the field passes a threshold |
 | Reaction–diffusion | Gray–Scott A/B fields | several diffusion–reaction substeps per generation; ink where B passes a threshold; the band anchors B so patterns stay inside the letter |
 | Bulbs | discs | each disc buds new discs that touch it, if they fit inside the band without overlapping |
+| Neural growth (experimental, shown only when trained weights exist) | 10 numbers per cell (channel 0 is ink) | a learned update rule: each cell sees its own state, its neighbours' Sobel gradients and the seed; a small network (33 → 24 → 10) adds a change; half the cells update each step (`ncaStep`) |
 
 Symmetric letters can be mirrored about their axis every step. Skeleton cells can be anchored so
 they never die.
@@ -42,6 +63,13 @@ penalised. Readers:
 
 - **Neural reader.** A 320 → 256 → 128 → 63 MLP. Its 63 classes are 62 letters and digits plus a "not a letter" class. It was trained on glyphs from 214 fonts grown with these automata and quantised to int8 (about 120 KB), and is about 92% accurate on held-out fonts with lookalikes merged. See [training](training.md).
 - **Template matcher.** It compares the feature map with system fonts rendered the same way.
+- **Custom reader** (`crRun`). A small CNN distilled from Tesseract and PaddleOCR; see [distillation](distillation.md).
+  Its input is ink density on a 32 × 40 grid. Three 3 × 3 convolutions (8, 16 and 32 channels, each followed by
+  2 × 2 max-pooling) feed a 96-unit layer and two heads: a reading over 63 classes, and a score for each
+  character, which predicts the margin by which the two OCR engines together would read the glyph as it.
+  The score head stands in for the margin, so this one reader carries the combined judgement.
+  About 0.9 million multiply-adds per glyph, with int8 weights (about 90 KB).
+- **PaddleOCR** (optional). The PP-OCRv4 recogniser on ONNX Runtime Web reads the same image as Tesseract, scaled to 48 px tall; a letter's confidence is its best frame's probability.
 - **Tesseract** (optional). Each glyph goes to Tesseract.js as an upscaled, padded image in single-character mode, restricted to letters and digits. See [Readers and OCR](ocr.md).
 
 Each reader's score is the **margin** by which the intended letter beats the best other letter.
@@ -53,6 +81,12 @@ letter should have, such as the bowl of a, b or e. Accented letters are read as 
 with the accent region cut away.
 
 ## 5. Accepting growth
+
+Rescue uses a **seed-failure predictor**. Three generations into an attempt it records nine numbers: the
+score and raw margin, whether the letter reads, the acceptance rate, refusals, ink growth, the starting
+score, the floor and the generation limit, plus the model. A logistic regression trained on 5,188
+attempts (`train/distill/fit_fail.py`) gives the chance the attempt ends badly. Above 0.85, rescue
+abandons it and tries the next seed.
 
 A step is accepted if it keeps the letter above the floor, or makes a letter below the floor
 clearer (`better`). A refused step is retried with softened versions (a blend of old and new) up
@@ -75,6 +109,8 @@ The **word check** (`wordCheck`) reads each letter between its neighbours, in th
 between standard flanks (nXn, HXH, 0X0). A crowded letter gets extra sidebearing a step at a time,
 and a step that does not raise its score is undone. Letters still crowded are regrown, judged
 between the neighbours that crowded them (`fixCrowded`).
+
+**Pair check** (`pairCheck`). The custom reader reads both letters of every ordered pair, each in the view `contextGrid` builds. Crowded pairs get pair kerning (`PAIRK`), applied in the specimen, the word check and the font's `kern` table.
 
 ## 7. Reshaping, facets and the variable model
 

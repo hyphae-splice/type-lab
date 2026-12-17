@@ -122,6 +122,10 @@
               </div>
             </div>
 
+            <div id="neuralPanel" class="panel" hidden>
+              <div class="ctl"><label for="nSteps">Steps per generation</label><output id="nStepsOut"></output><input id="nSteps" type="range" min="1" max="4" value="2"></div>
+              <small>A neural cellular automaton trained to grow letters that read clearly. Each cell sees its neighbours and the skeleton; half the cells update each step.</small>
+            </div>
             <div id="bulbsPanel" class="panel">
               <p class="sub">Bulbs are set along the skeleton, then each generation buds new touching bulbs inside the growth band, like a marquee sign.</p>
               <div class="ctl">
@@ -229,10 +233,13 @@
           <label class="check"><input id="wordGrow" type="checkbox"><span>Check letters between neighbours while growing</span></label>
           <details class="sub-grp">
             <summary>Readers</summary>
+            <label class="check"><input id="rCustom" type="checkbox" checked><span>Custom reader (distilled from Tesseract and PaddleOCR)</span></label>
             <label class="check"><input id="rNeural" type="checkbox" checked><span>Neural reader (trained on 214 fonts)</span></label>
             <label class="check"><input id="rTemplate" type="checkbox" checked><span>Template matcher</span></label>
             <label class="check"><input id="rTess" type="checkbox"><span>Tesseract OCR (slow)</span></label>
             <p class="sub" id="tessMsg" role="status"></p>
+            <label class="check"><input id="rPaddle" type="checkbox"><span>PaddleOCR (slow)</span></label>
+            <p class="sub" id="paddleMsg" role="status"></p>
             <div class="chips" id="combine" role="group" aria-label="Combine readers"></div>
             <label class="check"><input id="normalise" type="checkbox" checked><span>Score against the seed font</span></label>
             <label class="check"><input id="topo" type="checkbox" checked><span>Penalise closed counters</span></label>
@@ -243,6 +250,24 @@
       <details class="grp">
         <summary>Skeleton</summary>
         <div class="grp-body">
+          <div class="ctl">
+            <label for="skelSource">Skeleton source</label>
+            <select id="skelSource"><option value="font">Font skeletons</option><option value="mutate">Mutated font skeletons</option><option value="wild">Wild strokes (no font)</option></select>
+            <small>Mutated skeletons bend and move a font's strokes as far as the readers allow. Wild strokes are searched from scratch until the readers agree on each letter.</small>
+          </div>
+          <div id="wildPanel" class="wildpanel" hidden>
+            <div class="ctl"><label for="wCands">Candidates per letter</label><output id="wCandsOut"></output><input id="wCands" type="range" min="2" max="8" value="4"></div>
+            <div class="ctl"><label for="wEffort">Search effort</label><output id="wEffortOut"></output><input id="wEffort" type="range" min="100" max="1500" step="50" value="400"><small>Steps per attempt. More finds better shapes, slower.</small></div>
+            <div class="ctl" id="wStrokesCtl"><label for="wStrokes">Most strokes per letter</label><output id="wStrokesOut"></output><input id="wStrokes" type="range" min="1" max="6" value="4"></div>
+            <div class="ctl" id="wMutateCtl"><label for="wMutate">How far to mutate</label><output id="wMutateOut"></output><input id="wMutate" type="range" min="0" max="100" value="50"></div>
+            <p class="sub">Shared style, so the letters belong together:</p>
+            <div class="ctl"><label for="wWeight">Stroke weight</label><output id="wWeightOut"></output><input id="wWeight" type="range" min="10" max="100" value="45"></div>
+            <div class="ctl" id="wCurveCtl"><label for="wCurve">Curviness</label><output id="wCurveOut"></output><input id="wCurve" type="range" min="0" max="100" value="60"></div>
+            <div class="ctl"><label for="wLean">Lean</label><output id="wLeanOut"></output><input id="wLean" type="range" min="-40" max="40" value="0"></div>
+            <div class="ctl"><label for="wOrig">Push away from known fonts</label><output id="wOrigOut"></output><input id="wOrig" type="range" min="0" max="100" value="30"></div>
+            <div class="btnrow"><button type="button" id="wildSearch">Search skeletons</button><button type="button" id="wildPickOpen">Choose skeletons…</button><button type="button" id="wildReset">Back to font</button></div>
+            <p class="sub" id="wildMsg" role="status"></p>
+          </div>
           <div class="ctl">
             <label for="seedFont">Skeleton font</label>
             <select id="seedFont"></select>
@@ -356,6 +381,8 @@
             </div>
             <div class="field">
               <label class="check"><input id="kern" type="checkbox" checked><span>Kerning</span></label>
+              <div class="btnrow"><button type="button" id="pairCheck">Check every letter pair</button></div>
+              <p class="sub" id="pairMsg" role="status"></p>
               <label class="check"><input id="loosen" type="checkbox" checked><span>Fix letters that crowd their neighbours (loosen spacing, then regrow)</span></label>
               <label class="check"><input id="colour" type="checkbox"><span>Colour layers (skeleton in accent)</span></label>
             </div>
@@ -392,9 +419,21 @@
       <button id="inspLock" type="button" aria-pressed="false">Lock</button>
       <button id="inspEdit" type="button" aria-pressed="false">Edit cells</button>
       <button id="inspUndo" type="button" disabled>Undo edits</button>
+      <button id="inspWild" type="button" hidden>New wild skeleton</button>
     </div>
     <p class="sub" id="inspHelp">Regrow uses the current settings, so you can switch automaton and regrow single letters. Locked letters keep their shape when you change settings. In edit mode, click or drag to add or remove cells. Edits apply to every alternate of the letter and grow in with the Growth slider.</p>
   </div>
 </div>
 
 <div class="mini" id="miniSpec" hidden><canvas id="miniCanvas" aria-label="Pinned preview of the specimen; tap to scroll back to it"></canvas><button id="miniHide" type="button" aria-label="Hide the pinned preview">×</button></div>
+
+<div class="loading" id="loading" hidden role="status" aria-live="polite"><div class="loadcard"><p class="loadtitle" id="loadTitle">Loading</p><p class="sub" id="loadDetail"></p><progress id="loadBar" max="1"></progress><div class="loadfoot" id="loadFoot"></div><div class="btnrow"><button type="button" id="loadHide">Keep working while it loads</button><button type="button" id="loadStop" hidden>Stop</button></div></div></div>
+
+<div class="picker" id="picker" hidden role="dialog" aria-modal="true" aria-labelledby="pickTitle">
+  <div class="pickcard">
+    <h2 id="pickTitle">Choose skeletons</h2>
+    <p class="sub">Each letter's candidates are ranked by how many readers read them. Hover for each reader's verdict. Pick one per letter, or keep the font skeleton.</p>
+    <div class="pickrows" id="pickRows"></div>
+    <div class="btnrow pickfoot"><button type="button" id="pickUse">Grow with these skeletons</button><button type="button" id="pickClose">Close</button></div>
+  </div>
+</div>

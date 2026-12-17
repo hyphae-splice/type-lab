@@ -1,68 +1,103 @@
-# Distillation ideas
+# Distillation
 
-Distillation trains a small, fast model (the *student*) to imitate a larger or slower one (the
-*teacher*). Automata Type Lab is a good fit: it calls its readers thousands of times per alphabet,
-the slow readers are the most informative, and the training data is free, because `train/gen.py`
-already grows unlimited labelled glyphs.
+Distillation trains a small, fast model (the *student*) to imitate larger or slower ones (the *teachers*).
+Automata Type Lab calls its readers thousands of times per alphabet, and the slow readers are the most
+informative. All six ideas from the first roadmap were built; five work and are in the page, and one (neural growth) is not working yet. The pipeline is in
+`train/distill/`; everything runs on a laptop CPU in about an hour.
 
-The ideas below are ordered by value for effort. None of them is implemented yet.
+## The data
 
-## 1. Distil Tesseract and PaddleOCR into the neural reader
+1. **Harvest** (`harvest.py`). Headless Chrome loads each of the 211 training fonts into the page as an uploaded
+   skeleton, picks a random automaton (Lenia, Life-like, Conway, reaction–diffusion or bulbs), random settings and a
+   grid size (32, 64 or 96), and grows the alphabet. Every letter is kept at its five growth stages, from skeleton to
+   fully grown: 65,100 glyphs, exactly as the page's readers see them.
+2. **Synthetic examples** (`synth.py`). 5,000 junk shapes (blobs, stipple, broken strokes), 4,000 random pen
+   scribbles, and 2,700 shapes hill-climbed until the original neural reader reads them as a target letter
+   (pixel and stroke "fooling" shapes, the failure mode wild skeletons exposed).
+3. **In-context views** (in `teach.py`). 18,000 letters with random neighbours' ink copied in at random spacing,
+   as the page's word check sees them.
+4. **Teacher labels** (`teach.py`). Every one of the 94,800 glyphs is read by native Tesseract 5.3.4 (through its C
+   API, `tess_api.py`, with ranked alternatives and confidences), by PaddleOCR PP-OCRv4 (`paddle_api.py`, ONNX
+   Runtime) and by the original neural reader. Fonts are split, not glyphs: 31 fonts are held out for testing.
 
-**Why:** Tesseract adds an independent opinion but makes growth about 7 times slower (52 s instead of 7 s for an alphabet) and costs 10 MB to load.
+## 1 and 3. The custom reader: Tesseract and PaddleOCR in one small CNN
 
-**How:**
-1. Generate grown glyphs with `train/gen.py`, at the page's grid sizes and for all five models.
-2. Read each one with native Tesseract (the `tesseract` CLI with `--psm 10` and the same whitelist) and with PaddleOCR's recogniser in onnxruntime. Keep each teacher's full output distribution, or at least its top answers with confidence.
-3. Train the student on a blend of the true label and the teachers' soft outputs (the standard distillation loss, with a temperature of 2–4).
-4. Export it as `model.json`, as today, or as a second head on the same network.
+`train_student.py` trains a convolutional student. Its input is ink density on 32 × 40 cells, finer than the
+original reader's blurred 16 × 20 map. Three 3 × 3 convolutions (8, 16, 32 channels, max-pooled) feed 96 units
+and two heads. The reading head is trained against a blend of the intended letter and both engines' soft
+readings: synthetic shapes take the "not a letter" class where the engines reject them. It runs in the page in
+plain JavaScript in about 1 ms per glyph, with 79 KB of int8 weights. The JavaScript and PyTorch versions agree
+on every test glyph's top answer.
 
-**Result:** a reader that has learned where Tesseract and PaddleOCR disagree with the font's
-intention, at the cost of one small forward pass. Keep real Tesseract as an optional final check.
+Results on held-out fonts, from [Readers and OCR](ocr.md): the custom reader reads 96.8% of the letters both
+engines read, and is fooled by 0.6% of the shapes both engines reject; the original reader is fooled by 27.8%.
 
-## 2. Distil the whole legibility score into one regression head
+## 2. One score instead of three readers
 
-**Why:** the score today is three readers, margin arithmetic, seed normalisation and a counter penalty.
+The student's second head predicts, for each of the 62 characters, the margin by which Tesseract and PaddleOCR
+together would read the glyph as that character. The page uses it as the custom reader's score, so one
+forward pass carries the engines' combined judgement into the accept/reject loop and into wild skeleton search.
+On held-out glyphs its predictions correlate with the engines' actual combined margin at r = 0.80 (mean error 0.27
+on a scale from −1 to 1).
 
-**How:** record the page's combined score (with Tesseract on) for many grown glyphs, and train a small network to predict it from the 16 × 20 map. The training data can come from the page itself through `AutomataType.legibility`, or from a Node port of the scoring.
+## 4. The pair reader
 
-**Result:** one forward pass per candidate instead of three readers. It is also differentiable,
-which opens up idea 5.
+Because the student was also trained on in-context views, it doubles as a pair reader. **Check every letter
+pair** reads both letters of all 3,844 ordered pairs of letters and digits in about 8 seconds. It adds pair
+kerning to crowded pairs, a step at a time, and takes back steps that do not help. A pair counts as crowded when a letter reads
+clearly worse beside that partner than its own median beside all partners, and below the floor; the reader
+marks any neighbouring ink down a little, so a fixed threshold would flag most pairs. On the default alphabet it
+found 190 crowded pairs and fixed 177. Pair kerning is applied in the specimen, the word check and the font's
+kerning table. On views with neighbours it agrees with the engines' combined reading 67.7% of the time, against
+44.8% for the original reader.
 
-## 3. A convolutional student
+## 5. Neural growth: a neural cellular automaton (not working yet)
 
-**Why:** the MLP sees the 16 × 20 map as a flat vector, so small shifts cost it accuracy.
+`nca.py` trains a neural cellular automaton on the Lenia letters from the harvest. Every cell holds 10 numbers
+(channel 0 is ink). Each step it sees its own state, its neighbours' Sobel gradients and the skeleton seed;
+a 33 → 24 → 10 network adds a change, and half the cells update at random. Only cells next to ink may change.
+The loss has four parts: the blurred shape and amount of ink Lenia grew from the same seed, a penalty on grey
+ink, and the frozen custom reader's verdict that the result reads as the intended letter.
 
-**How:** train a tiny CNN (two or three 3 × 3 layers, about 20–50 K parameters) on the same data, using an ensemble teacher: the current MLP, the template matcher and Tesseract together.
+**Status: it does not grow yet.** In two training runs (about 12 minutes each on a laptop CPU) it learned to
+leave the seed unchanged. Held-out letters still read (the skeleton itself reads), but the ink stays at 1.00×
+the seed's, where Lenia grows 1.87×. The first run clamped the ink channel at 0 and 1, which blocks gradients at
+exactly the values every cell starts with. The second read ink through a sigmoid instead; the cells then
+changed, but never past the ink threshold. The page's runner (`ncaStep`) and the Automaton entry are in place:
+**Neural growth** appears automatically once `train/nca.json` exists. Next steps: train much longer, or with
+a GPU; start from Lenia's intermediate stages rather than the bare seed (teacher forcing); add a reward for ink
+beyond the seed; and use a "sample pool" as in Mordvintsev et al. (2020), so the automaton learns to keep
+growing from partly grown letters.
 
-**Result:** better tolerance of shifted and stippled letters at a similar size. In the browser it can run as plain JavaScript loops, or through WebGL for whole alphabets at once.
+## 6. Predicting failed seeds
 
-## 4. A pair reader for spacing
+`failcollect.py` grows 45 alphabets with random settings and logs every growth attempt three generations in.
+It records nine numbers: the score and raw margin, whether the letter reads, the acceptance rate, refusals, ink
+growth, the starting score, the floor and the generation limit, plus the model. It also logs whether the
+attempt ended misread, below the floor or held early (5,188 attempts, 58% failing). `fit_fail.py` fits a
+logistic regression, with AUC 0.90 on held-out attempts. Rescue abandons an attempt when its predicted chance
+of failure passes 0.85. On held-out attempts that catches 51% of failing attempts and wrongly drops 3.7% of good
+ones, so rescue reaches a useful seed sooner.
 
-**Why:** the word check only tests letters in the specimen and three standard flanks, and kerning uses a geometric clearance rule.
+## Rebuilding
 
-**How:** grow many letter triplets, read the middle letter in context with the current readers (or with Tesseract reading the whole triplet), and train a model that predicts in-context legibility from the left letter's right envelope, the middle letter and the right letter's left envelope.
+```sh
+cd train/distill
+python3 harvest.py                      # 30 min: glyphs grown in the page (needs Chrome)
+python3 synth.py                        # 15 min: junk, scribbles and fooling shapes
+python3 teach.py --paddle rec.onnx --keys ppocr_keys_v1.txt     # 15 min: Tesseract and PaddleOCR labels
+python3 train_student.py && cp student.json ../custom_reader.json
+python3 evaluate.py                     # the comparison table in docs/ocr.md
+python3 nca.py && cp nca.json ../nca.json
+python3 failcollect.py && python3 fit_fail.py
+cd ../.. && python3 build.py
+```
 
-**Result:** fast enough to score every pair in the font, so kerning and crowding fixes can cover all pairs, not just the specimen.
+Requirements: `pip install torch numpy pillow scikit-learn onnxruntime playwright`. You also need
+Tesseract 5 with English data (`libtesseract`), and the PaddleOCR model from `vendor/paddleocr/`.
 
-## 5. A neural cellular automaton distilled from the growth loop
+## Where to take it next
 
-**Why:** the growth loop proposes, judges, softens and retries. Most of its time goes on rejected steps.
-
-**How:** collect accepted growth trajectories (skeleton → masters) from the page for each model. Train a neural cellular automaton (a small per-cell network applied in parallel, as in Mordvintsev et al., *Growing Neural Cellular Automata*, 2020) to reproduce them, conditioned on the skeleton and a style code. Alternatively, train it directly against the differentiable score from idea 2, plus a style loss.
-
-**Result:** letters that grow legibly in one pass with no rejections, on the GPU, a whole alphabet at once. The original automata stay as the "wild" mode and as the source of training data.
-
-## 6. Predict which seeds will fail
-
-**Why:** rescue regrows failing letters from new random seeds, up to six tries each.
-
-**How:** log (letter, settings, seed, outcome) from real sessions or batch runs, and train a classifier that predicts failure from the first generation or two.
-
-**Result:** failing growths are abandoned early, and rescue tries the most promising seeds first.
-
-## Practical notes
-
-- The training pipeline already exists: `gen.py` renders and grows glyphs in Python (it mirrors the page's automata), `fit.py` trains with scikit-learn, and `export.py` quantises to int8 and checks the quantised model against the float one.
-- Native Tesseract and onnxruntime are both quick to call from Python, so teacher labelling of a few hundred thousand glyphs takes minutes to hours on a laptop, not days.
-- Keep a held-out set of *fonts* (not just glyphs) for validation, as `gen.py` does, so the student learns letters rather than memorising particular typefaces.
+- **Bigger students, more teachers.** The student is deliberately tiny. A wider network, trained longer, could close more of the gap to the engines' combined reading (69% today). Further OCR engines could join as teachers.
+- **Style-conditioned neural growth.** Several automata, one per look (stipple, coral, bulbs), or one conditioned on a style code, trained on each model's harvest.
+- **A worker or WebGPU.** The custom reader and the neural automaton are plain arrays and loops, so both can move off the main thread or onto the GPU. That would speed up wild skeleton search and growth.

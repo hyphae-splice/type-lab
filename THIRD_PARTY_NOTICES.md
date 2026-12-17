@@ -29,12 +29,24 @@ modified versions that keep Reserved Font Names. The original copyright notice i
 | `core/*.wasm.js` | [tesseract.js-core](https://github.com/naptha/tesseract.js-core) 5.1.1, a WebAssembly build of [Tesseract](https://github.com/tesseract-ocr/tesseract) | Apache 2.0 — [Apache-2.0-tesseract.js-core.txt](licenses/Apache-2.0-tesseract.js-core.txt) |
 | `lang/eng.traineddata.gz` | English `4.0.0_best_int` data from [tessdata](https://github.com/tesseract-ocr/tessdata), packaged as `@tesseract.js-data/eng` | Apache 2.0 |
 
+## PaddleOCR (`vendor/onnxruntime/`, `vendor/paddleocr/`)
+
+| File | Project | Licence |
+|---|---|---|
+| `ort.wasm.min.js`, `ort-wasm-simd-threaded.mjs`, `ort-wasm-simd-threaded.wasm` | [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.31.1 | MIT, © Microsoft Corporation — [MIT-onnxruntime.txt](licenses/MIT-onnxruntime.txt) |
+| `rec.onnx`, `keys.txt` | PP-OCRv4 Chinese/English recogniser and its character list from [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), converted to ONNX and packaged as [`@gutenye/ocr-models`](https://github.com/gutenye/ocr) 1.4.2 | Apache 2.0 (PaddleOCR models); MIT (packaging) — [Apache-2.0-tesseract.js.txt](licenses/Apache-2.0-tesseract.js.txt) holds the Apache 2.0 text |
+
 ## Web fonts used by the interface
 
 The page loads Instrument Sans and Martian Mono from Google Fonts (SIL OFL 1.1). They are not
 bundled; they are requested from fonts.googleapis.com when the page opens.
 
 ## Training data
+
+The custom reader (`train/custom_reader.json`) and the seed-failure
+predictor (`train/fail_model.json`) were trained on glyphs grown in the page from the same 214 fonts, labelled by
+Tesseract 5.3.4 and the PaddleOCR model above. They hold only network weights.
+
 
 The neural reader in `train/model.json` was trained on glyphs rendered from 214 font files
 installed on a Debian system (listed in `train/fonts.json`) and grown with the page's automata.

@@ -33,6 +33,18 @@ def build(out=ROOT / 'index.html'):
 <body>
 '''
     seed_js = 'const SEED_FONTS=' + json.dumps({k: {'b64': v['b64'], 'source': v['source'], 'licence': v['licence']} for k, v in seeds.items()}) + ';\n'
+    cr = TRAIN / 'custom_reader.json'
+    if cr.exists():
+        c = json.loads(cr.read_text())
+        seed_js += 'const CR_META=' + json.dumps(c['meta']) + ',CR_B64="' + c['b64'] + '";\n'
+    nca = TRAIN / 'nca.json'
+    if nca.exists():
+        c = json.loads(nca.read_text())
+        seed_js += 'const NCA_C=%d,NCA_HID=%d,NCA_B64="%s";\n' % (c['C'], c['HID'], c['b64'])
+    fm = TRAIN / 'fail_model.json'
+    if fm.exists():
+        c = json.loads(fm.read_text())
+        seed_js += 'const FAIL_W=' + json.dumps(c['w']) + ',FAIL_B=' + json.dumps(c['b']) + ';\n'
     model_js = seed_js + 'const NN_META=' + json.dumps(model['meta']) + ',NN_SCALE=' + str(model['scale']) + ',NN_B64="' + model['b64'] + '";\n'
     out.write_text(head + body + '<script>\n' + model_js + js + '</script>\n</body>\n</html>\n')
     return out

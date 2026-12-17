@@ -40,6 +40,7 @@ async function ensureSeedFont(label){
 const LIFE_PRESETS={'Maze':[[3],[1,2,3,4,5]],'Mazectric':[[3],[1,2,3,4]],'Coral':[[3],[4,5,6,7,8]],'Life without Death':[[3],[0,1,2,3,4,5,6,7,8]],'Diamoeba':[[3,5,6,7,8],[5,6,7,8]],'Anneal':[[4,6,7,8],[3,5,6,7,8]],'Day & Night':[[3,6,7,8],[3,4,6,7,8]],'Lace':[[2,5],[0,1,2,3,4,5]]};
 const RD_PRESETS={'Swollen':[55,62],'Ball terminals':[37,65],'Heavy':[78,61],'Halo':[29,57],'Freckled':[22,51]};
 const MODELS={conway:"Conway's Life",life:'Life-like',lenia:'Lenia',rd:'Reaction–diffusion',bulbs:'Bulbs'};
+if(typeof NCA_B64!=='undefined')MODELS.neural='Neural growth';
 const GENS_DEFAULT={conway:12,life:12,lenia:24,rd:24,bulbs:5},BAND_DEFAULT={conway:6,life:6,lenia:8,rd:14,bulbs:3.5};
 const $=id=>document.getElementById(id);
 
@@ -224,6 +225,60 @@ function grouped(p,n,target,noGarb){
   for(let g=0;g<n;g++){if(g===tg||(noGarb&&g===GARB))continue;const v=gsum[g];if(v>other)other=v;if(v>best){best=v;top=g;}}
   return {margin:gsum[tg]-other,correct:top===tg,top:top===tg?target:(top===GARB?-1:top)};
 }
+
+/* ================= reader: custom (a small CNN distilled from Tesseract and PaddleOCR) =================
+   Input: ink density on a 32 x 40 grid. Outputs: a reading over 62 letters and digits plus 'not a letter',
+   and for each character the margin by which Tesseract and PaddleOCR together would read the glyph as it.
+   Weights: train/custom_reader.json (int8, one scale per output channel), trained by train/distill/. */
+const CR=(function(){
+  if(typeof CR_META==='undefined')return null;
+  const bin=atob(CR_B64),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+  const L={};let off=0;
+  for(const [name,shape] of CR_META){
+    const nout=shape[0],fan=shape.slice(1).reduce((a,b)=>a*b,1);
+    const w=new Int8Array(u8.buffer.slice(off,off+nout*fan));off+=nout*fan;
+    const sc=new Float32Array(u8.buffer.slice(off,off+4*nout));off+=4*nout;
+    const b=new Float32Array(u8.buffer.slice(off,off+4*nout));off+=4*nout;
+    L[name]={nout,fan,w,sc,b};
+  }
+  return L;
+})();
+const crIn=new Float32Array(1280),crA=new Float32Array(8*1280),crB=new Float32Array(8*320),crC=new Float32Array(16*320),crD=new Float32Array(16*80),
+  crE=new Float32Array(32*80),crF=new Float32Array(32*20),crH=new Float32Array(96),crP=new Float32Array(63),crS=new Float32Array(62);
+/* 3 x 3 convolution with zero padding: the input is copied into a padded buffer so the inner loop has no edge
+   checks, and each output channel accumulates one input channel at a time (a loop the JIT compiles tightly) */
+const crPad=new Float32Array(16*22*18),crAcc=new Float32Array(1280);
+function crConv(inp,C,Hh,Ww,Lr,out){
+  const {w,sc,b,nout}=Lr,HW=Hh*Ww,PW=Ww+2,PHW=(Hh+2)*PW;
+  crPad.fill(0,0,C*PHW);
+  for(let c=0;c<C;c++)for(let y=0;y<Hh;y++){const src=c*HW+y*Ww,dst=c*PHW+(y+1)*PW+1;for(let x=0;x<Ww;x++)crPad[dst+x]=inp[src+x];}
+  for(let o=0;o<nout;o++){
+    crAcc.fill(0,0,HW);
+    for(let c=0;c<C;c++){
+      const k=o*C*9+c*9,w0=w[k],w1=w[k+1],w2=w[k+2],w3=w[k+3],w4=w[k+4],w5=w[k+5],w6=w[k+6],w7=w[k+7],w8=w[k+8],base=c*PHW;
+      for(let y=0;y<Hh;y++){const r0=base+y*PW,r1=r0+PW,r2=r1+PW,ao=y*Ww;
+        for(let x=0;x<Ww;x++){crAcc[ao+x]+=w0*crPad[r0+x]+w1*crPad[r0+x+1]+w2*crPad[r0+x+2]+w3*crPad[r1+x]+w4*crPad[r1+x+1]+w5*crPad[r1+x+2]+w6*crPad[r2+x]+w7*crPad[r2+x+1]+w8*crPad[r2+x+2];}}
+    }
+    const so=sc[o],bo=b[o],oo=o*HW;for(let i=0;i<HW;i++){const v=crAcc[i]*so+bo;out[oo+i]=v>0?v:0;}
+  }
+}
+function crPool(inp,C,Hh,Ww,out){const h=Hh>>1,w=Ww>>1;
+  for(let c=0;c<C;c++)for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=c*Hh*Ww+2*y*Ww+2*x;let m=inp[i];if(inp[i+1]>m)m=inp[i+1];if(inp[i+Ww]>m)m=inp[i+Ww];if(inp[i+Ww+1]>m)m=inp[i+Ww+1];out[c*h*w+y*w+x]=m;}}
+function crDense(inp,Lr,out,relu){const {w,sc,b,nout,fan}=Lr;
+  for(let o=0;o<nout;o++){let s=0;const wo=o*fan;for(let k=0;k<fan;k++)s+=w[wo+k]*inp[k];const v=s*sc[o]+b[o];out[o]=relu&&v<0?0:v;}}
+/* run the custom reader on a page grid; results in crP (reading) and crS (score per character) */
+function crRun(g){
+  const k=W/32,inv=1/(k*k);
+  for(let y=0;y<40;y++)for(let x=0;x<32;x++){let s=0;for(let j=0;j<k;j++){const row=(y*k+j)*W+x*k;for(let i=0;i<k;i++)s+=g[row+i];}crIn[y*32+x]=s*inv;}
+  crConv(crIn,1,40,32,CR.c1,crA);crPool(crA,8,40,32,crB);
+  crConv(crB,8,20,16,CR.c2,crC);crPool(crC,16,20,16,crD);
+  crConv(crD,16,10,8,CR.c3,crE);crPool(crE,32,10,8,crF);
+  crDense(crF,CR.fc,crH,true);crDense(crH,CR.cls,crP,false);crDense(crH,CR.score,crS,false);
+  let mx=-1e9;for(let c=0;c<63;c++)if(crP[c]>mx)mx=crP[c];
+  let sum=0;for(let c=0;c<63;c++){crP[c]=Math.exp(crP[c]-mx);sum+=crP[c];}for(let c=0;c<63;c++)crP[c]/=sum;
+  for(let c=0;c<62;c++)crS[c]=Math.tanh(crS[c]);
+}
+
 /* ================= reader 3: Tesseract ================= */
 const CDN='https://cdn.jsdelivr.net/npm/';
 const TESS={state:'idle',promise:null,slots:[],queue:[]};
@@ -258,7 +313,7 @@ function ensureTess(){
   const say=m=>{$('tessMsg').textContent=m;};
   TESS.promise=(async()=>{
     try{
-      TESS.state='loading';say('Loading Tesseract…');
+      TESS.state='loading';say('Loading Tesseract…');showLoading('Loading Tesseract','engine and English model',null);
       const src=await tessSource();TESS.source=src.name;
       if(!window.Tesseract)await timeout(loadScript(src.script),30000,'Loading the engine');
       if(src.preload){try{await loadScript('tess/eng-data.js');const bin=atob(window.__TESS_ENG),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);window.__TESS_ENG=null;await idbPut('./eng.traineddata',u);}catch(e){}}
@@ -269,9 +324,9 @@ function ensureTess(){
         await w.setParameters({tessedit_pageseg_mode:(window.__TESS_PSM||'10'),tessedit_char_whitelist:CHARS});
         TESS.slots.push({w:w,busy:false,cv:document.createElement('canvas')});
       }
-      TESS.state='ready';say('Tesseract is reading ('+src.name+' copy, '+n+(n===1?' worker':' workers')+'). Growth is much slower with it.');return true;
+      TESS.state='ready';hideLoading();say('Tesseract is reading ('+src.name+' copy, '+n+(n===1?' worker':' workers')+'). Growth is much slower with it.');return true;
     }catch(e){
-      TESS.state='failed';TESS.promise=null;
+      TESS.state='failed';TESS.promise=null;hideLoading();
       say('Tesseract could not start here ('+(e&&e.message?e.message:e)+'). The other readers are still in use.');return false;
     }
   })();
@@ -289,6 +344,79 @@ function pump(){
   }
 }
 function readTess(g,ci){return new Promise(resolve=>{TESS.queue.push({grid:Uint8Array.from(g),ci,resolve});pump();});}
+/* ================= PaddleOCR (PP-OCRv4 recogniser on ONNX Runtime Web) =================
+   Bundled in vendor/onnxruntime and vendor/paddleocr (as on GitHub Pages); jsDelivr otherwise. */
+const ORT_VER='1.31.1',ORT_LOCAL='vendor/onnxruntime/',PADDLE_LOCAL='vendor/paddleocr/';
+const PADDLE={state:'off',promise:null,sess:null,allowed:null,chain:Promise.resolve(),source:''};
+async function fetchProgress(url,onp){
+  const r=await fetch(url);if(!r.ok)throw new Error('could not fetch the model (HTTP '+r.status+')');
+  const total=+r.headers.get('content-length')||0;
+  if(!r.body||!total)return new Uint8Array(await r.arrayBuffer());
+  const rd=r.body.getReader(),parts=[];let got=0;
+  for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;if(onp)onp(Math.min(1,got/total));}
+  const out=new Uint8Array(got);let o=0;for(const p of parts){out.set(p,o);o+=p.length;}return out;
+}
+async function paddleSource(){
+  const abs=u=>new URL(u,document.baseURI).href;
+  try{const r=await fetch(abs(PADDLE_LOCAL+'rec.onnx'),{method:'HEAD',cache:'no-store'});
+    if(r.ok)return {name:'bundled',ort:abs(ORT_LOCAL+'ort.wasm.min.js'),wasm:abs(ORT_LOCAL),model:abs(PADDLE_LOCAL+'rec.onnx'),keys:abs(PADDLE_LOCAL+'keys.txt')};}catch(e){}
+  const M=CDN+'@gutenye/ocr-models@1.4.2/assets/';
+  return {name:'CDN',ort:CDN+'onnxruntime-web@'+ORT_VER+'/dist/ort.wasm.min.js',wasm:CDN+'onnxruntime-web@'+ORT_VER+'/dist/',model:M+'ch_PP-OCRv4_rec_infer.onnx',keys:M+'ppocr_keys_v1.txt'};
+}
+function ensurePaddle(){
+  if(PADDLE.promise)return PADDLE.promise;
+  const say=m=>{$('paddleMsg').textContent=m;};
+  PADDLE.promise=(async()=>{
+    try{
+      PADDLE.state='loading';const src=await paddleSource();PADDLE.source=src.name;
+      showLoading('Loading PaddleOCR','ONNX Runtime',null);
+      if(!window.ort)await timeout(loadScript(src.ort),30000,'Loading ONNX Runtime');
+      window.ort.env.wasm.wasmPaths=src.wasm;window.ort.env.wasm.numThreads=1;
+      const keys=(await (await fetch(src.keys)).text()).split('\n').map(l=>l.replace(/\r$/,''));
+      if(keys.length&&keys[keys.length-1]==='')keys.pop();
+      const vocab=['<blank>'].concat(keys,[' ']);
+      PADDLE.allowed=CHARS.split('').map(c=>vocab.indexOf(c));
+      if(PADDLE.allowed.some(i=>i<0))throw new Error('the character list does not match the model');
+      const bytes=await fetchProgress(src.model,f=>showLoading('Loading PaddleOCR','recognition model, '+Math.round(f*100)+'%',f));
+      showLoading('Loading PaddleOCR','starting the engine',1);
+      PADDLE.sess=await timeout(window.ort.InferenceSession.create(bytes,{executionProviders:['wasm'],graphOptimizationLevel:'all'}),60000,'Starting PaddleOCR');
+      PADDLE.state='ready';hideLoading();say('PaddleOCR is reading ('+src.name+' copy). Growth is slower with it.');return true;
+    }catch(e){
+      PADDLE.state='failed';PADDLE.promise=null;hideLoading();
+      say('PaddleOCR could not start here ('+(e&&e.message?e.message:e)+'). The other readers are still in use.');return false;
+    }
+  })();
+  return PADDLE.promise;
+}
+const paddleBig=document.createElement('canvas'),paddleIn=document.createElement('canvas');
+/* one glyph at a time through a promise chain: the image is drawn as for Tesseract, then scaled to 48 px tall */
+function readPaddle(g,ci){
+  const job=PADDLE.chain.then(async()=>{
+    drawForOcr(paddleBig,g);
+    const h=48,w=Math.max(48,Math.round(paddleBig.width*h/paddleBig.height));
+    paddleIn.width=w;paddleIn.height=h;const c=paddleIn.getContext('2d',{willReadFrequently:true});
+    c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';c.drawImage(paddleBig,0,0,w,h);
+    const px=c.getImageData(0,0,w,h).data,n=w*h,arr=new Float32Array(3*n);
+    for(let i=0;i<n;i++){const v=px[i*4]/127.5-1;arr[i]=v;arr[n+i]=v;arr[2*n+i]=v;}
+    const s=PADDLE.sess,out=await s.run({[s.inputNames[0]]:new window.ort.Tensor('float32',arr,[1,3,h,w])});
+    const o=out[s.outputNames[0]],T=o.dims[1],C=o.dims[2],d=o.data,probs=new Float32Array(NC);let best=-1,bp=0;
+    for(let k=0;k<NC;k++){const ix=PADDLE.allowed[k];let m=0;for(let t=0;t<T;t++){const v=d[t*C+ix];if(v>m)m=v;}probs[k]=m;if(m>bp){bp=m;best=k;}}
+    const top=bp>0.05?best:-1,correct=top>=0&&GROUP[top]===GROUP[ci];
+    return {margin:correct?bp:-bp,correct,top,probs};
+  });
+  PADDLE.chain=job.catch(()=>{});
+  return job.catch(()=>({margin:-1,correct:false,top:-1}));
+}
+
+/* ================= loading panel ================= */
+let loadingHidden=false;
+function showLoading(title,detail,frac){
+  if(loadingHidden)return;
+  const el=$('loading');el.hidden=false;$('loadTitle').textContent=title;$('loadDetail').textContent=detail||'';
+  const bar=$('loadBar');if(frac==null){bar.removeAttribute('value');}else bar.value=frac;
+}
+function hideLoading(){$('loading').hidden=true;loadingHidden=false;}
+
 
 /* ================= legibility ================= */
 /* Readers know normal proportions, so a letter grown at new proportions is mapped back before it is read:
@@ -340,12 +468,18 @@ async function legibility(g,ci,allowTess){
   const parts=[];
   if(P.rNeural)parts.push(['neural',pick('neural',nnProbs(fbuf),63)]);
   if(P.rTemplate)parts.push(['template',pick('template',tplProbs(fbuf),NC)]);
+  if(P.rCustom&&CR){crRun(g);let r=pick('custom',crP,63);
+    /* the score head predicts how clearly Tesseract and PaddleOCR together would read the glyph as this letter */
+    if(!r.seedRel){let sc=crS[t];if(rb.alt!=null&&rb.alt<NC&&crS[rb.alt]>sc)sc=crS[rb.alt];r={margin:sc,correct:r.correct,top:r.top};}
+    parts.push(['custom',r]);}
   const topo=P.topo&&REF.holes[t]!=null&&holes(RAW)!==REF.holes[t];
-  if(allowTess&&P.rTess&&TESS.state==='ready'){
-    let r=await readTess(g,t);const conf=Math.abs(r.margin);
+  /* the OCR engines: each reads the glyph image; a reader that misreads the clean seed is judged against its own reading of it */
+  for(const [name,on,eng,read] of [['tesseract',P.rTess,TESS,readTess],['paddle',P.rPaddle,PADDLE,readPaddle]]){
+    if(!allowTess||!on||eng.state!=='ready')continue;
+    let r=await read(g,t);const conf=Math.abs(r.margin);
     if(rb.alt!=null&&r.top>=0&&GROUP[r.top]===GROUP[rb.alt])r={margin:conf,correct:true,top:r.top};
-    if(P.normalise&&!(REF.tesseract[t]>0.05)&&REF.tesseractTop[t]>=0){const same=r.top>=0&&GROUP[r.top]===GROUP[REF.tesseractTop[t]];r={margin:same?conf:-conf,correct:same,top:r.top,seedRel:true};}
-    parts.push(['tesseract',r]);
+    if(P.normalise&&!(REF[name][t]>0.05)&&REF[name+'Top'][t]>=0){const same=r.top>=0&&GROUP[r.top]===GROUP[REF[name+'Top'][t]];r={margin:same?conf:-conf,correct:same,top:r.top,seedRel:true};}
+    parts.push([name,r]);
   }
   if(!parts.length)return {score:1,raw:1,correct:true,top:ci,topo:false,detail:'no reader'};
   let sum=0,min=1,rsum=0,rmin=1,ok=0,top=ci;const detail=[];
@@ -362,12 +496,13 @@ async function legibility(g,ci,allowTess){
   return {score,raw,correct,top:correct?ci:top,topo,detail:(rb.cut?'read as '+CHARS[t]+' · ':'')+detail.join(' · ')+(topo?' · counter closed':'')};
 }
 async function buildRefs(id){
-  REF={neural:[],template:[],tesseract:[],holes:[],neuralTop:[],templateTop:[],tesseractTop:[],neuralTopM:[],templateTopM:[],tesseractTopM:[]};
+  REF={holes:[]};for(const n of ['neural','template','tesseract','paddle','custom'])REF[n]=[],REF[n+'Top']=[],REF[n+'TopM']=[];
   const gs=[],seedRead=(name,p,n,ci)=>{REF[name][ci]=grouped(p,n,ci).margin;const top=grouped(p,n,ci,true).top;REF[name+'Top'][ci]=top;REF[name+'TopM'][ci]=top>=0?grouped(p,n,top,true).margin:0;};
   for(let ci=0;ci<NC;ci++){
-    const g=readerView(raster(ci,seedFam(),'400',P.prop),ci);gs.push(g);features(g,fbuf);
+    const g=readerView(skelRaster(ci,seedFam()),ci);gs.push(g);features(g,fbuf);
     seedRead('neural',nnProbs(fbuf),63,ci);
     seedRead('template',tplProbs(fbuf),NC,ci);
+    if(CR){crRun(g);REF.custom[ci]=crS[ci];const top=grouped(crP,63,ci,true).top;REF.customTop[ci]=top;REF.customTopM[ci]=top>=0?crS[top]:0;}
     REF.holes[ci]=holes(RAW);
   }
   const rowsOf=g=>{let top=H,bot=-1;for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(g[y*W+x]){if(y<top)top=y;bot=y;}return [top,bot];};
@@ -375,6 +510,9 @@ async function buildRefs(id){
   CUT={x:Math.max(0,xr[0]-mg),cap:Math.max(0,hr[0]-mg),base:Math.min(H-1,xr[1]+mg)};
   if(P.rTess&&TESS.state==='ready'){
     await Promise.all(gs.map((g,ci)=>readTess(g,ci).then(r=>{REF.tesseract[ci]=r.margin;REF.tesseractTop[ci]=r.top;REF.tesseractTopM[ci]=Math.abs(r.margin);})));
+  }
+  if(P.rPaddle&&PADDLE.state==='ready'){
+    await Promise.all(gs.map((g,ci)=>readPaddle(g,ci).then(r=>{REF.paddle[ci]=r.margin;REF.paddleTop[ci]=r.top;REF.paddleTopM[ci]=Math.abs(r.margin);})));
   }
 }
 
@@ -495,9 +633,93 @@ function bulbStep(st){
   if(!fresh.size&&out.length===st.discs.length)return null;
   return {discs:out,grid:rasterDiscs(out)};
 }
-function propose(st){return P.model==='lenia'?leniaStep(st):P.model==='rd'?rdStep(st):P.model==='bulbs'?bulbStep(st):lifeStep(st);}
+
+/* ================= model: neural growth (a neural cellular automaton distilled from the growth loop) =================
+   Each cell holds NCA_C numbers (channel 0 is ink). Each step a cell sees itself, its neighbours' gradients
+   (Sobel) and the skeleton seed, and a small network (train/distill/nca.py) decides its change; half the cells
+   update each step, at random. It was trained to grow letters that the custom reader reads, so it rarely needs
+   the accept/reject loop. Weights: train/nca.json. */
+const NCAM=(function(){
+  if(typeof NCA_B64==='undefined')return null;
+  const bin=atob(NCA_B64),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+  const f=new Float32Array(u8.buffer),C=NCA_C,HID=NCA_HID,K=(C+1)*3;let o=0;
+  const w1=f.slice(o,o+HID*K);o+=HID*K;const b1=f.slice(o,o+HID);o+=HID;const w2=f.slice(o,o+C*HID);o+=C*HID;const b2=f.slice(o,o+C);
+  return {C,HID,K,w1,b1,w2,b2};
+})();
+const ncaP=new Float32Array(64),ncaH=new Float32Array(64);
+function ncaStep(X,seed,rnd,fire){
+  const {C,HID,K,w1,b1,w2,b2}=NCAM,out=Float32Array.from(X);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    if(rnd()>=fire)continue;
+    const i=y*W+x,up=y>0,dn=y<H-1,lf=x>0,rt=x<W-1;
+    /* only cells next to ink or the seed change (ink here is sigmoid(6(x-0.5)) > 0.1, i.e. x > 0.134) */
+    let alive=false;
+    for(let dy=-1;dy<=1&&!alive;dy++){const yy=y+dy;if(yy<0||yy>=H)continue;for(let dx=-1;dx<=1;dx++){const xx=x+dx;if(xx<0||xx>=W)continue;const j=yy*W+xx;if(X[j]>0.134||seed[j]>0.1){alive=true;break;}}}
+    if(!alive)continue;
+    for(let c=0;c<=C;c++){
+      const A=c<C?X:seed,o=c<C?c*N:0;
+      const v=(j,ok)=>ok?A[o+j]:0;
+      const a=v(i-W-1,up&&lf),b=v(i-W,up),cc=v(i-W+1,up&&rt),d=v(i-1,lf),e=A[o+i],ff=v(i+1,rt),g=v(i+W-1,dn&&lf),hh=v(i+W,dn),ii=v(i+W+1,dn&&rt);
+      ncaP[c*3]=e;ncaP[c*3+1]=(-a+cc-2*d+2*ff-g+ii)/8;ncaP[c*3+2]=(-a-2*b-cc+g+2*hh+ii)/8;
+    }
+    for(let h=0;h<HID;h++){let s=b1[h];const wo=h*K;for(let k=0;k<K;k++)s+=w1[wo+k]*ncaP[k];ncaH[h]=s>0?s:0;}
+    for(let c=0;c<C;c++){let s=b2[c];const wo=c*HID;for(let h=0;h<HID;h++)s+=w2[wo+h]*ncaH[h];let v=X[c*N+i]+s;out[c*N+i]=v<-3?-3:v>3?3:v;}
+  }
+  return out;
+}
+function ncaInk(X){const g=new Uint8Array(N);for(let i=0;i<N;i++)g[i]=X[i]>0.5?1:0;return g;}
+function neuralStep(st){
+  let X=st.X;for(let k=0;k<P.nSteps;k++)X=ncaStep(X,st.seed,st.rand,0.5);
+  const grid=ncaInk(X);let same=true;for(let i=0;i<N;i++)if(grid[i]!==st.cur[i]){same=false;break;}
+  return same&&st.gens>2?null:{X,grid};
+}
+
+/* ================= pair check: every letter pair read by the custom reader =================
+   For each ordered pair of letters and digits, each letter is read with the other beside it, as in the word check.
+   Pairs that crowd get pair kerning (extra space for that pair only), a step at a time, and are read again. */
+let PAIRK=new Map();
+const pairExtra=(a,b)=>(a&&b&&a.ci!=null&&b.ci!=null)?(PAIRK.get(GLYPHS[a.ci]+GLYPHS[b.ci])||0):0;
+async function pairCheck(){
+  const id=job,letters=[];for(let ci=0;ci<NG;ci++){const ch=GLYPHS[ci];if(CHARS.includes(ch)&&G[ci]&&G[ci].res&&G[ci].res.correct)letters.push(ci);}
+  const read=(ci,g)=>{const t=CHARS.indexOf(GLYPHS[ci]);if(CR){crRun(g);return crS[t];}features(g,fbuf);return grouped(nnProbs(fbuf),63,t).margin;};
+  const solo=new Map();for(const ci of letters)solo.set(ci,read(ci,G[ci].cur));
+  const S=P.spacing/100*BASE,floor=Math.max(0.15,P.floor*0.8),total=letters.length*letters.length;
+  let n=0,t0=performance.now();loadingHidden=false;
+  /* first pass: every letter's in-context score beside every partner, on each side */
+  const sc=new Map(),key2=(a,b)=>a*1000+b,ctxRead=(a,b)=>{const A=G[a],B=G[b];
+    return [read(a,contextGrid(A,metrics(A),null,B)),read(b,contextGrid(B,metrics(B),A,null))];};
+  for(const a of letters)for(const b of letters){
+    sc.set(key2(a,b),ctxRead(a,b));
+    if(++n%120===0){showLoading('Checking every letter pair',n.toLocaleString()+' of '+total.toLocaleString()+' pairs',n/total);
+      await yieldUI();if(id!==job){hideLoading();return;}}
+  }
+  /* a pair is crowded when a letter reads clearly worse beside this partner than it usually does beside others,
+     and below the floor: the reader marks any neighbouring ink down a little, so the letter's own median is the yardstick */
+  const med=arr=>{const v=arr.slice().sort((p,q)=>p-q);return v[v.length>>1];};
+  const medR=new Map(),medL=new Map();
+  for(const a of letters){medR.set(a,med(letters.map(b=>sc.get(key2(a,b))[0])));medL.set(a,med(letters.map(b=>sc.get(key2(b,a))[1])));}
+  const pairOk=(a,b,r)=>{r=r||ctxRead(a,b);const okA=r[0]>=Math.min(floor,medR.get(a)-0.2),okB=r[1]>=Math.min(floor,medL.get(b)-0.2);return {ok:okA&&okB,worst:Math.min(r[0]-medR.get(a),r[1]-medL.get(b))};};
+  const bad=[];
+  for(const a of letters)for(const b of letters){const r=pairOk(a,b,sc.get(key2(a,b)));if(!r.ok)bad.push([a,b,r.worst]);}
+  let fixed=0;
+  for(const [k,[a,b]] of bad.entries()){
+    const key=GLYPHS[a]+GLYPHS[b];
+    const before=PAIRK.get(key)||0;let ok=false;
+    for(let step=0;step<3&&!ok;step++){PAIRK.set(key,(PAIRK.get(key)||0)+0.15*S);ok=pairOk(a,b).ok;}
+    /* extra space that did not help is taken back */
+    if(ok)fixed++;else if(before>0)PAIRK.set(key,before);else PAIRK.delete(key);
+    if(k%20===0){showLoading('Kerning crowded pairs',(k+1)+' of '+bad.length,k/Math.max(1,bad.length));await yieldUI();if(id!==job){hideLoading();return;}}
+  }
+  for(const [key,v] of [...PAIRK])if(!(v>0.001))PAIRK.delete(key);
+  hideLoading();drawSpecimen();scheduleSave();
+  const worst=bad.filter(([a,b])=>!(PAIRK.get(GLYPHS[a]+GLYPHS[b])>0)).sort((p,q)=>p[2]-q[2]).slice(0,8).map(([a,b])=>GLYPHS[a]+GLYPHS[b]);
+  $('pairMsg').textContent='Checked '+total.toLocaleString()+' letter pairs in '+Math.round((performance.now()-t0)/1000)+' s: '+bad.length+' crowded, '+fixed+' fixed with pair kerning.'+(worst.length?' Still tight: '+worst.join(', ')+'.':'');
+}
+
+function propose(st){return P.model==='neural'&&NCAM?neuralStep(st):P.model==='lenia'?leniaStep(st):P.model==='rd'?rdStep(st):P.model==='bulbs'?bulbStep(st):lifeStep(st);}
 /* a smaller version of a refused step: a fraction lam of the change */
 function soften(st,cand,lam){
+  if(cand.X){const X=new Float32Array(cand.X.length);for(let i=0;i<X.length;i++)X[i]=st.X[i]+lam*(cand.X[i]-st.X[i]);return {X,grid:ncaInk(X)};}
   if(cand.discs){const old=new Set(st.discs),keep=st.discs.filter(d=>cand.discs.includes(d)||d.seed);
     for(const d of cand.discs)if(!old.has(d)&&st.rand()<lam)keep.push(d);return {discs:keep,grid:rasterDiscs(keep)};}
   if(cand.F){const nf=new Float32Array(N);for(let i=0;i<N;i++)nf[i]=st.F[i]+lam*(cand.F[i]-st.F[i]);return {F:nf,grid:threshold(nf,st.mask,P.lThr)};}
@@ -557,7 +779,7 @@ function prepareSeeds(){
   SKEL=[];SEEDS=[];ANCH=[];BASES=[];BANDW=[];AXIS=[];
   const fam=seedFam();
   for(let ci=0;ci<NG;ci++){
-    const r=raster(ci,fam,'400',P.prop);let sk=thin(r);if(P.prune>0)sk=prune(sk,P.prune);
+    const r=skelRaster(ci,fam);let sk=thin(r);if(P.prune>0)sk=prune(sk,P.prune);
     let seed,anch,base;
     switch(P.seedType){
       case 'Outline':{base=outlineOf(r);seed=thicken(base,P.weight);anch=seed;break;}
@@ -587,6 +809,8 @@ function newGlyph(ci,k,salt){
     st.F=F;st.cur=threshold(F,mask,P.lThr);
   }else if(P.model==='bulbs'){
     st.discs=seedDiscs(st);st.cur=rasterDiscs(st.discs);
+  }else if(P.model==='neural'&&NCAM){
+    const X=new Float32Array(NCAM.C*N);for(let i=0;i<N;i++)X[i]=seed[i];st.X=X;st.cur=Uint8Array.from(seed);
   }else if(P.model==='rd'){
     const A=new Float32Array(N).fill(1),B=new Float32Array(N);
     for(let i=0;i<N;i++){if(seed[i])B[i]=0.8;else if(bw[i]>0.3&&st.rand()<0.1+P.chaos)B[i]=st.rand()*Math.min(0.9*P.rThr,0.25);}
@@ -610,21 +834,38 @@ async function judge(st,cand,allowTess){
   }
   return r;
 }
+/* ---- seed-failure predictor: the state of an attempt three generations in, and (when trained) the chance it ends badly ---- */
+const FAIL_MODELS=['conway','life','lenia','rd','bulbs'];
+function ckFeatures(st){
+  let ink=0,seed=0;for(let i=0;i<N;i++){if(st.cur[i])ink++;if(st.seed[i])seed++;}
+  const r=st.res||{score:0,raw:-1,correct:false};
+  return [r.score,r.raw,r.correct?1:0,st.gens/3,st.strikes/Math.max(1,P.patience),Math.min(4,ink/Math.max(1,seed))/4,st.s0||0,P.floor,P.gens/40].concat(FAIL_MODELS.map(m=>P.model===m?1:0));
+}
+function failChance(f){if(typeof FAIL_W==='undefined')return 0;let z=FAIL_B;for(let i=0;i<f.length;i++)z+=FAIL_W[i]*f[i];return 1/(1+Math.exp(-z));}
+function logOutcome(st){
+  if(!window.__ATL_LOG||!st.ck)return;
+  const bad=!st.res||!st.res.correct||st.res.score<P.floor||(st.held&&st.gens<0.75*P.gens);
+  window.__ATL_LOG.push([st.ck,bad?1:0,st.gens]);
+}
 async function advance(st,id,allowTess){
   if(st.done)return;
-  if(st.gens>=P.gens){st.done=true;st.reason='limit';return;}
-  let cand=propose(st);if(!cand){st.done=true;st.reason='stable';return;}
+  st.calls=(st.calls||0)+1;if(st.calls===1)st.s0=st.res?st.res.score:0;
+  if(st.calls===4&&!st.ck){st.ck=ckFeatures(st);
+    if(st.rescueTry&&failChance(st.ck)>0.85){st.done=true;st.reason='predicted to fail';st.predicted=true;return;}}
+  if(st.gens>=P.gens){st.done=true;st.reason='limit';logOutcome(st);return;}
+  let cand=propose(st);if(!cand){st.done=true;st.reason='stable';logOutcome(st);return;}
   let r=await judge(st,cand,allowTess);if(id!==job)return;
   let ok=better(r,st.res);
   for(let t=0;!ok&&t<P.attempts-1;t++){
     const lam=Math.min(0.9,Math.pow(0.6,t+1)*(0.75+0.5*st.rand())),c2=soften(st,cand,lam);
     r=await judge(st,c2,allowTess);if(id!==job)return;ok=better(r,st.res);if(ok)cand=c2;
   }
-  if(!ok){st.strikes++;if(st.strikes>P.patience){st.held=true;st.done=true;st.reason='held';}return;}
-  st.strikes=0;st.cur=cand.grid;if(cand.F)st.F=cand.F;if(cand.B){st.A=cand.A;st.B=cand.B;}if(cand.discs)st.discs=cand.discs;
+  if(!ok){st.strikes++;if(st.strikes>P.patience){st.held=true;st.done=true;st.reason='held';logOutcome(st);}return;}
+  st.strikes=0;st.cur=cand.grid;if(cand.X)st.X=cand.X;if(cand.F)st.F=cand.F;if(cand.B){st.A=cand.A;st.B=cand.B;}if(cand.discs)st.discs=cand.discs;
   st.res=r;st.gens++;st.m=null;st.pm=null;if(st.hist)st.hist.push(packBits(st.cur));st.weight=measureWeight(st.cur,st.sk);
   if(P.target>0&&st.weight>=P.target){st.done=true;st.reason='weight';}
   else if(st.gens>=P.gens){st.done=true;st.reason='limit';}
+  if(st.done)logOutcome(st);
 }
 async function growToEnd(st,id,allowTess){
   let t0=performance.now();
@@ -635,6 +876,7 @@ async function growToEnd(st,id,allowTess){
 /* readable first, then how far it grew, then how clear it is */
 const quality=st=>!st.res?0:(st.res.correct?4:0)+(st.res.score>=P.floor?2:0)+Math.min(1,st.gens/Math.max(1,P.gens))+0.1*st.res.score;
 /* letters that end misread, below the floor, or held well short of the generation limit are regrown with new random seeds; the best attempt is kept */
+let RESCUE_SKIPPED=0;
 async function rescue(id){
   if(!(P.rescue>0)||!(P.floor>0))return;
   const bad=G.filter(st=>!st.kept&&!st.locked&&st.res&&!st.res.unchecked&&(!st.res.correct||st.res.score<P.floor||(st.held&&st.gens<0.75*P.gens)));
@@ -642,8 +884,9 @@ async function rescue(id){
     const st0=bad[n];let best=st0;
     altStatus='rescuing '+(n+1)+' of '+bad.length+' letters';transport();
     for(let a=1;a<=P.rescue;a++){
-      const s2=newGlyph(st0.ci,0,a);s2.res=await legibility(s2.cur,s2.ci,true);if(id!==job)return;
+      const s2=newGlyph(st0.ci,0,a);s2.rescueTry=true;s2.res=await legibility(s2.cur,s2.ci,true);if(id!==job)return;
       if(!await growToEnd(s2,id,true))return;
+      if(s2.predicted){RESCUE_SKIPPED++;continue;}
       if(quality(s2)>quality(best))best=s2;
       if(best.res.correct&&best.res.score>=P.floor&&!(best.held&&best.gens<0.75*P.gens))break;
     }
@@ -702,8 +945,8 @@ function kernPair(a,b){
 function contextGrid(stX,mX,left,right){
   const S=P.spacing/100*BASE,offX=mX.sbL-mX.xmin,lo=Math.floor(mX.xmin-0.5*S),hi=Math.ceil(mX.xmax+0.5*S),out=Uint8Array.from(stX.cur);
   const blit=(st,shift)=>{const g=st.cur;for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(g[y*W+x]){const xx=Math.round(x+shift);if(xx>=lo&&xx<=hi&&xx>=0&&xx<W)out[y*W+xx]=1;}};
-  if(left){const mL=metrics(left),k=P.kern?kernPair(kenv(left),kenv(stX)):0;blit(left,(mL.sbL-mL.xmin)-mL.adv-k-offX);}
-  if(right){const mR=metrics(right),k=P.kern?kernPair(kenv(stX),kenv(right)):0;blit(right,mX.adv+k+(mR.sbL-mR.xmin)-offX);}
+  if(left){const mL=metrics(left),k=(P.kern?kernPair(kenv(left),kenv(stX)):0)+pairExtra(left,stX);blit(left,(mL.sbL-mL.xmin)-mL.adv-k-offX);}
+  if(right){const mR=metrics(right),k=(P.kern?kernPair(kenv(stX),kenv(right)):0)+pairExtra(stX,right);blit(right,mX.adv+k+(mR.sbL-mR.xmin)-offX);}
   return out;
 }
 let wordJob=0;
@@ -995,6 +1238,7 @@ function regenerate(reason,restore){
       if(oldAlt.length&&oldV===P.variants)KEPT_ALT.set(ch,oldAlt.map(row=>row[oldG.indexOf(o)]));}
     else G.push(newGlyph(ci,0));
   }
+  if(reason!=='restore'&&reason!=='charset')PAIRK=new Map();
   if(reason!=='restore')for(const ch of [...LOOSE.keys()]){const st=G[GLYPHS.indexOf(ch)];if(!st||!st.kept)LOOSE.delete(ch);}
   for(let ci=0;ci<NG;ci++)drawCard(ci);
   $('wordMsg').textContent='';
@@ -1131,7 +1375,7 @@ function layout(maxCells){
   for(const word of text.split(/\s+/)){
     const gl=[];let w=0,prev=null,idx=0;
     for(const ch of word){const ci=GLYPHS.indexOf(ch);if(ci<0||!G[ci]){idx=0;prev=null;continue;}
-      const st=variantState(idx%V,ci),m=metrics(st),kn=(prev!=null&&P.kern)?kernPair(letterEnv(prev),letterEnv(ci)):0;
+      const st=variantState(idx%V,ci),m=metrics(st),kn=prev!=null?(P.kern?kernPair(letterEnv(prev),letterEnv(ci)):0)+(PAIRK.get(GLYPHS[prev]+GLYPHS[ci])||0):0;
       const sw=PAR.width;gl.push({st,m,dx:w+kn*sw});w+=(kn+m.adv)*sw;prev=ci;idx++;}
     if(!gl.length)continue;
     if(x>0&&x+w>maxCells){x=0;line++;}
@@ -1499,7 +1743,7 @@ function buildFont(opt){
   if(opt.kern){
     const base=[];
     const EV=[];for(const a of order)EV[a]=letterEnv(a);
-    for(const a of order)for(const b of order){const k=Math.round(kernPair(EV[a],EV[b])*U*wF);if(k)base.push([order.indexOf(a),order.indexOf(b),k]);}
+    for(const a of order)for(const b of order){const k=Math.round((kernPair(EV[a],EV[b])+(PAIRK.get(GLYPHS[a]+GLYPHS[b])||0))*U*wF);if(k)base.push([order.indexOf(a),order.indexOf(b),k]);}
     base.sort((p,q)=>Math.abs(q[2])-Math.abs(p[2]));
     const cap=Math.floor(10000/(V*V)),use=base.slice(0,cap),pairs=[];
     for(const [a,b,k] of use)for(let va=0;va<V;va++)for(let vb=0;vb<V;vb++)pairs.push([2+NG*va+a,2+NG*vb+b,k]);
@@ -1604,7 +1848,7 @@ function syncRules(){syncB();syncS();syncPre();}
 syncRules();
 function showPanels(){
   $('conwayPanel').hidden=modelChoice!=='conway';$('lifePanel').hidden=modelChoice!=='life';
-  $('leniaPanel').hidden=modelChoice!=='lenia';$('rdPanel').hidden=modelChoice!=='rd';$('bulbsPanel').hidden=modelChoice!=='bulbs';
+  $('leniaPanel').hidden=modelChoice!=='lenia';$('neuralPanel').hidden=modelChoice!=='neural';$('rdPanel').hidden=modelChoice!=='rd';$('bulbsPanel').hidden=modelChoice!=='bulbs';
   $('grainCtl').hidden=modelChoice==='conway'||modelChoice==='rd'||modelChoice==='bulbs';
   $('weightCtl').hidden=modelChoice==='bulbs';
 }
@@ -1693,7 +1937,7 @@ function params(){
      bSize:+$('bSize').value,bVar:$('bVar').value/100,bGap:$('bGap').value/100,bSpawn:$('bSpawn').value/100,
      rF:$('rF').value/1000,rK:$('rK').value/1000,rSub:+$('rSub').value,rThr:$('rThr').value/100,
      band:+$('band').value,target:+$('target').value,chaos:$('chaos').value/100,grain:$('grain').value/100,anchor:$('anchor').checked,sym:$('sym').checked,
-     rNeural:$('rNeural').checked,rTemplate:$('rTemplate').checked,rTess:$('rTess').checked,combine:combineChoice,
+     rNeural:$('rNeural').checked,rTemplate:$('rTemplate').checked,rTess:$('rTess').checked,nSteps:+$('nSteps').value,rPaddle:$('rPaddle').checked,rCustom:$('rCustom').checked&&!!CR,skelSource:$('skelSource').value,combine:combineChoice,
      floor:$('floor').value/100,patience:+$('patience').value,normalise:$('normalise').checked,topo:$('topo').checked,
      font:fontChoice,seedType:seedTypeChoice,prune:+$('prune').value,
      prop:{xh:$('propXh').value/100,asc:$('propAsc').value/100,desc:$('propDesc').value/100,cap:$('propCap').value/100,wid:$('propWid').value/100},
@@ -1779,6 +2023,8 @@ $('variants').addEventListener('input',()=>{outputs();clearTimeout(timer);timer=
   if(P.variants>1)growAlternates(id);
 },150);});
 $('rTess').addEventListener('change',()=>{if($('rTess').checked)ensureTess().then(ok=>{if(!ok)$('rTess').checked=false;schedule();});else $('tessMsg').textContent='';});
+$('rPaddle').addEventListener('change',()=>{if($('rPaddle').checked)ensurePaddle().then(ok=>{if(!ok)$('rPaddle').checked=false;schedule();});else $('paddleMsg').textContent='';});
+$('loadHide').addEventListener('click',()=>{$('loading').hidden=true;loadingHidden=true;});
 $('specText').addEventListener('input',()=>{if(G.length){drawSpecimen();scheduleWordCheck();}});
 $('reroll').addEventListener('click',()=>{$('seed').value=Math.floor(Math.random()*1e6);schedule();});
 $('play').addEventListener('click',()=>{if(finished){regenerate('replay');return;}paused=!paused;if(!paused&&waiter){const w=waiter;waiter=null;w();}transport();});
@@ -1989,6 +2235,8 @@ function projectData(withLetters,withPresets){
   const d={app:'Automata Type Lab',format:1,saved:new Date().toISOString(),settings:captureSettings(),loose:Object.fromEntries(LOOSE)};
   if(withPresets)d.presets=USER_PRESETS;
   if(fontChoice==='Your font'&&UPLOAD_B64)d.upload={name:uploadLabel,data:UPLOAD_B64};
+  if(PAIRK.size)d.pairk=Object.fromEntries(PAIRK);
+  if(Object.keys(WILD.chosen).length)d.wild=JSON.parse(JSON.stringify(WILD.chosen));
   if(withLetters&&G.length)d.letters={grid:W,glyphs:GLYPHS,G:G.map(packState),ALT:altReady?ALT.map(r=>r.map(packState)):[]};
   return d;
 }
@@ -2000,6 +2248,10 @@ async function loadProject(d){
   }
   if(d.presets&&typeof d.presets==='object'){for(const [k,v] of Object.entries(d.presets))if(typeof k==='string'&&v&&typeof v==='object')USER_PRESETS[k.slice(0,40)]=v;storePresets();fillPresets();}
   applySettings(d.settings);
+  WILD.chosen={};WILD.cands={};
+  if(d.wild&&typeof d.wild==='object')for(const [ch,w] of Object.entries(d.wild)){if(GLYPHS.includes(ch)&&w&&w.sk&&Array.isArray(w.sk.paths)&&Array.isArray(w.sk.nodes)&&w.style)WILD.chosen[ch]={sk:w.sk,style:{weight:+w.style.weight||0.45,curve:+w.style.curve||0,lean:+w.style.lean||0},mode:w.mode==='mutate'?'mutate':'wild'};}
+  wildPanels();
+  PAIRK=new Map(Object.entries(d.pairk||{}).filter(([k,v])=>typeof k==='string'&&k.length<=4&&Number.isFinite(v)&&v>0).map(([k,v])=>[k,Math.min(10,v)]));
   LOOSE=new Map(Object.entries(d.loose||{}).filter(([k,v])=>typeof k==='string'&&Number.isFinite(v)).map(([k,v])=>[k,Math.max(0,Math.min(20,v))]));
   let restore=null;const L=d.letters;
   const glyphs=$('charset').value==='latin1'?BASIC+LATIN1_EXTRA:BASIC;
@@ -2057,10 +2309,10 @@ const UNDO=[],REDO=[];
 function snapshot(){
   if(!G.length||!finished)return null;
   const cl=st=>st&&Object.assign({},st,{hist:st.hist&&st.hist.slice(),hist0:st.hist0&&st.hist0.slice(),discs:st.discs&&st.discs.slice(),m:null,pm:null,fc:null,pre:null});
-  return {settings:captureSettings(),loose:new Map(LOOSE),G:new Map(G.map(s=>[s.ch,cl(s)])),ALT:new Map(altReady?G.map((s,ci)=>[s.ch,ALT.map(r=>cl(r[ci]))]):[])};
+  return {settings:captureSettings(),pairk:new Map(PAIRK),wild:JSON.parse(JSON.stringify(WILD.chosen)),loose:new Map(LOOSE),G:new Map(G.map(s=>[s.ch,cl(s)])),ALT:new Map(altReady?G.map((s,ci)=>[s.ch,ALT.map(r=>cl(r[ci]))]):[])};
 }
 function pushUndo(){const s=snapshot();if(!s)return;UNDO.push(s);if(UNDO.length>6)UNDO.shift();REDO.length=0;undoUI();}
-function restoreSnap(s){applySettings(s.settings);LOOSE=new Map(s.loose);regenerate('restore',{packed:false,G:s.G,ALT:s.ALT});}
+function restoreSnap(s){applySettings(s.settings);PAIRK=new Map(s.pairk||[]);WILD.chosen=s.wild||{};wildPanels();LOOSE=new Map(s.loose);regenerate('restore',{packed:false,G:s.G,ALT:s.ALT});}
 function undoUI(){$('undoBtn').disabled=!UNDO.length;$('redoBtn').disabled=!REDO.length;
   $('undoBtn').title=UNDO.length?'Go back to the letters before the last regrow ('+UNDO.length+' saved)':'Nothing to undo yet';}
 $('undoBtn').addEventListener('click',()=>{if(!UNDO.length)return;const cur=snapshot();if(cur)REDO.push(cur);restoreSnap(UNDO.pop());undoUI();});
@@ -2073,7 +2325,9 @@ const BUILTIN_PRESETS={
   'Chiselled facets':{chips:{modelChoice:'rd',cellStyle:'Solid'},v:{rF:78,rK:61,band:14,gens:24,seedFont:'Bookman',pFacet:60}},
   'Coral maze':{chips:{modelChoice:'life'},B:[0,0,0,1,0,0,0,0,0],S:[0,0,0,0,1,1,1,1,1],v:{gens:12,band:6}},
   'Ball terminals':{chips:{modelChoice:'rd'},v:{rF:37,rK:65,band:14,gens:24,seedFont:'Geometric'}},
-  'Typewriter grit':{chips:{modelChoice:'conway',cellStyle:'Cells'},v:{gens:12,band:6,seedFont:'Typewriter'}}
+  'Typewriter grit':{chips:{modelChoice:'conway',cellStyle:'Cells'},v:{gens:12,band:6,seedFont:'Typewriter'}},
+  'Wild script':{v:{skelSource:'wild',gens:20,band:6,wStrokes:4,wWeight:40,wCurve:70}},
+  'Mutant serif':{v:{skelSource:'mutate',seedFont:'Sturdy serif',wMutate:60,band:7,gens:24}}
 };
 let USER_PRESETS={};
 function loadPresets(){try{const r=JSON.parse(localStorage.getItem('atl-presets')||'{}');if(r&&typeof r==='object')USER_PRESETS=r;}catch(e){}fillPresets();}
@@ -2091,7 +2345,8 @@ function presetOf(){const s=captureSettings();for(const id of PRESET_SKIP)delete
 function applyPresetSettings(p){
   const keep={};for(const id of PRESET_SKIP){const e=$(id);if(e)keep[id]=e.type==='checkbox'?e.checked:e.value;}
   const m={v:Object.assign({},DEFAULTS.v,p.v||{},keep),chips:Object.assign({},DEFAULTS.chips,p.chips||{}),B:p.B||DEFAULTS.B,S:p.S||DEFAULTS.S};
-  applySettings(m);LOOSE=new Map();regenerate();
+  applySettings(m);LOOSE=new Map();wildPanels();regenerate();
+  if(P.skelSource!=='font'&&!Object.keys(WILD.chosen).length)setTimeout(()=>runWildSearch(),400);
 }
 for(const id of ['presetSel','presetName'])for(const ev of ['input','change'])$(id).addEventListener(ev,e=>e.stopPropagation());
 $('presetSel').addEventListener('change',()=>{
@@ -2223,6 +2478,274 @@ $('miniCanvas').addEventListener('click',()=>$('specCanvas').scrollIntoView({beh
 $('pinPreview').addEventListener('change',miniUI);
 window.addEventListener('resize',miniUI);
 
-window.AutomataType={loadUpload:async(buf,name)=>{const fam='ATL Upload '+(++uploadN),ff=new FontFace(fam,buf);await ff.load();document.fonts.add(ff);useUploadedFont(fam,name);},openInspector,setPar:p=>{for(const [k,v] of Object.entries(p))$(k).value=v;parChanged();},buildFont,state:()=>({G,ALT,altReady,finished,P,W,H,LOOSE,UNDO,REDO}),projectData,loadProject,buildFamily,ensureTess,readTess:(g,ci)=>readTess(g,ci),tessState:()=>({state:TESS.state,source:TESS.source,workers:TESS.slots.length}),legibility:(g,ci)=>legibility(g,ci,false)};
-buildCards();showPanels();outputs();readPar();formatUI();seedCredit();boot();
+
+/* ================= wild skeletons =================
+   Two ways to make skeletons without copying a font's letters:
+   - Mutated font skeletons: the font skeleton becomes a graph of joints and strokes; joints and bends move,
+     strokes bend and stretch, and the search rewards change as long as the letter stays readable.
+   - Wild strokes: 1 to 6 curved pen strokes searched from random starts until the readers agree they make
+     the letter. No font is involved.
+   Both search with the custom reader (fast, distilled from Tesseract and PaddleOCR), keep several
+   candidates per letter, double-check them with every reader that is switched on, and let you choose.
+   The chosen skeletons replace the font raster before thinning, so growth, reshaping and export are unchanged.
+   Skeletons are stored in unit coordinates (x / width, y / height), so they work on every grid. */
+const WILD={chosen:{},cands:{},job:0,busy:false};
+function wildOn(){return P.skelSource==='mutate'||P.skelSource==='wild';}
+function wildStyle(){return {mode:$('skelSource').value,cands:+$('wCands').value,effort:+$('wEffort').value,strokes:+$('wStrokes').value,
+  mutate:+$('wMutate').value/100,weight:+$('wWeight').value/100,curve:+$('wCurve').value/100,lean:+$('wLean').value/100,orig:+$('wOrig').value/100};}
+/* the raster the skeleton is thinned from: a chosen wild skeleton, or the font letter */
+function skelRaster(ci,fam){
+  const ch=GLYPHS[ci],w=wildOn()&&WILD.chosen[ch];
+  return w?renderSkel(w.sk,w.style):raster(ci,fam,'400',P.prop);
+}
+/* -------- drawing a skeleton -------- */
+function chaikin(pts,n){let p=pts;for(let k=0;k<n;k++){if(p.length<3)break;const q=[p[0]];
+  for(let i=0;i<p.length-1;i++){const a=p[i],b=p[i+1];q.push([a[0]*0.75+b[0]*0.25,a[1]*0.75+b[1]*0.25],[a[0]*0.25+b[0]*0.75,a[1]*0.25+b[1]*0.75]);}
+  q.push(p[p.length-1]);p=q;}return p;}
+function skelPolylines(sk,style){
+  const out=[];
+  for(const pa of sk.paths){
+    if(pa.q){const [A,B,C]=pa.q,pts=[];for(let i=0;i<=16;i++){const t=i/16;pts.push([(1-t)*(1-t)*A[0]+2*(1-t)*t*B[0]+t*t*C[0],(1-t)*(1-t)*A[1]+2*(1-t)*t*B[1]+t*t*C[1]]);}out.push(pts);}
+    else out.push(chaikin([sk.nodes[pa.a]].concat(pa.mid,[sk.nodes[pa.b]]),Math.round(style.curve*2)));
+  }
+  return out;
+}
+function renderSkel(sk,style,into){
+  const g=into||new Uint8Array(N);if(into)g.fill(0);
+  const r=Math.max(0.55,(0.6+style.weight*4.4)*W/64),r2=r*r,lean=style.lean*0.35;
+  const stamp=(x,y)=>{x+=lean*(BASE-y);const x0=Math.max(1,Math.floor(x-r)),x1=Math.min(W-2,Math.ceil(x+r)),y0=Math.max(1,Math.floor(y-r)),y1=Math.min(H-2,Math.ceil(y+r));
+    for(let yy=y0;yy<=y1;yy++){const dy=yy+0.5-y;for(let xx=x0;xx<=x1;xx++){const dx=xx+0.5-x;if(dx*dx+dy*dy<=r2)g[yy*W+xx]=1;}}};
+  for(const pts of skelPolylines(sk,style)){
+    for(let i=0;i<pts.length-1;i++){const ax=pts[i][0]*W,ay=pts[i][1]*H,bx=pts[i+1][0]*W,by=pts[i+1][1]*H,n=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay)*1.6));
+      for(let s=0;s<=n;s++)stamp(ax+(bx-ax)*s/n,ay+(by-ay)*s/n);}
+    if(pts.length===1)stamp(pts[0][0]*W,pts[0][1]*H);
+  }
+  return g;
+}
+/* -------- a font skeleton as a graph: joints (shared), and strokes with bends -------- */
+function dpSimplify(pts,eps){
+  if(pts.length<3)return pts.slice();
+  let idx=0,dm=0;const a=pts[0],b=pts[pts.length-1],L=Math.hypot(b[0]-a[0],b[1]-a[1])||1e-9;
+  for(let i=1;i<pts.length-1;i++){const p=pts[i],d=Math.abs((b[0]-a[0])*(a[1]-p[1])-(a[0]-p[0])*(b[1]-a[1]))/L;if(d>dm){dm=d;idx=i;}}
+  if(dm<=eps)return [a,b];
+  return dpSimplify(pts.slice(0,idx+1),eps).slice(0,-1).concat(dpSimplify(pts.slice(idx),eps));
+}
+function skelGraph(sk){
+  const nbs=i=>{const x=i%W,y=(i/W)|0,o=[];for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=W||yy>=H)continue;const j=yy*W+xx;if(sk[j])o.push(j);}return o;};
+  const on=[],deg=new Uint8Array(N);for(let i=0;i<N;i++)if(sk[i]){on.push(i);deg[i]=nbs(i).length;}
+  /* joint pixels (ends and branches) that touch become one joint */
+  const par=new Map(),find=i=>{while(par.get(i)!==i){par.set(i,par.get(par.get(i)));i=par.get(i);}return i;};
+  for(const i of on)if(deg[i]!==2)par.set(i,i);
+  for(const i of on)if(deg[i]!==2)for(const j of nbs(i))if(par.has(j)){const a=find(i),b=find(j);if(a!==b)par.set(a,b);}
+  const nodeOf=new Map(),nodes=[],acc=new Map();
+  for(const i of par.keys()){const r=find(i);if(!acc.has(r))acc.set(r,[0,0,0]);const s=acc.get(r);s[0]+=i%W;s[1]+=(i/W)|0;s[2]++;}
+  for(const [r,s] of acc){nodeOf.set(r,nodes.length);nodes.push([(s[0]/s[2]+0.5)/W,(s[1]/s[2]+0.5)/H]);}
+  const nodeIdx=i=>par.has(i)?nodeOf.get(find(i)):-1;
+  const used=new Set(),ek=(a,b)=>a<b?a*N+b:b*N+a,paths=[];
+  const walk=(s,n)=>{const p=[s,n];used.add(ek(s,n));let prev=s,cur=n;
+    while(!par.has(cur)){const nx=nbs(cur).filter(j=>j!==prev&&!used.has(ek(cur,j)));if(!nx.length)break;prev=cur;cur=nx[0];used.add(ek(prev,cur));p.push(cur);if(cur===s)break;}
+    return p;};
+  const addPath=p=>{
+    let a=nodeIdx(p[0]),b=nodeIdx(p[p.length-1]);
+    const pts=p.map(i=>[(i%W+0.5)/W,(((i/W)|0)+0.5)/H]);
+    if(a<0){a=nodes.length;nodes.push(pts[0]);}
+    if(b<0){if(p[p.length-1]===p[0])b=a;else{b=nodes.length;nodes.push(pts[pts.length-1]);}}
+    if(a===b&&p.length<4)return;
+    const simp=dpSimplify(pts.map(q=>[q[0]*W,q[1]*H]),Math.max(1,W/48)).map(q=>[q[0]/W,q[1]/H]);
+    paths.push({a,b,mid:simp.slice(1,-1)});
+  };
+  for(const i of on)if(par.has(i))for(const j of nbs(i))if(!par.has(j)&&!used.has(ek(i,j)))addPath(walk(i,j));
+  for(const i of on)for(const j of nbs(i))if(!used.has(ek(i,j))&&!(par.has(i)&&par.has(j)))addPath(walk(i,j));
+  return {nodes,paths:paths.filter(pa=>pa.a!==pa.b||pa.mid.length>1)};
+}
+function cloneSkel(s){return {nodes:s.nodes.map(p=>p.slice()),paths:s.paths.map(pa=>pa.q?{q:pa.q.map(p=>p.slice())}:{a:pa.a,b:pa.b,mid:pa.mid.map(p=>p.slice())})};}
+/* the box a letter should sit in, in unit coordinates */
+function letterBox(ch){
+  const low=isLowerCh(ch),top=low&&!'bdfhklt'.includes(ch)?XROW/H:CAPROW/H,bot='gjpqy'.includes(ch)?0.97:BASE/H;
+  return {x0:0.16,x1:0.84,y0:Math.max(0.05,top),y1:Math.max(top+0.1,bot)};
+}
+/* -------- scoring a candidate -------- */
+const wildGrid=new Uint8Array(128*160);
+function wildRead(g,t,style){
+  let s,ok;
+  let lp=0;
+  if(CR){crRun(g);s=crS[t];let best=0,bi=0,pt=0;for(let c=0;c<63;c++){if(crP[c]>best){best=crP[c];bi=c;}if(GROUP[c]===GROUP[t])pt+=crP[c];}ok=GROUP[bi]===GROUP[t];lp=Math.log(pt+1e-6)/14;}
+  else{features(g,fbuf);const r=grouped(nnProbs(fbuf),63,t);s=r.margin;ok=r.correct;}
+  let pen=0;
+  if(style.orig>0){features(g,fbuf);pen=style.orig*Math.max(0,grouped(tplProbs(fbuf),NC,t).margin)*0.8;}
+  return {s,ok,pen,lp};
+}
+function novelty(g,ref){let a=0,b=0,both=0;for(let i=0;i<N;i++){if(g[i])a++;if(ref[i])b++;if(g[i]&&ref[i])both++;}return a&&b?1-both/Math.sqrt(a*b):1;}
+/* -------- the search for one letter -------- */
+async function searchLetter(ci,style,id,onProgress){
+  const ch=GLYPHS[ci],t=CHARS.indexOf(ch);if(t<0)return [];
+  const bx=letterBox(ch),R=rng(P.seed*7841+ci*331+(WILD.salt|0)*92821+1),gauss=()=>Math.sqrt(-2*Math.log(R()+1e-9))*Math.cos(6.2832*R());
+  const g=new Uint8Array(N),clampP=p=>[Math.max(bx.x0,Math.min(bx.x1,p[0])),Math.max(bx.y0-0.04,Math.min(bx.y1+0.02,p[1]))];
+  const rp=()=>[bx.x0+R()*(bx.x1-bx.x0),bx.y0+R()*(bx.y1-bx.y0)];
+  let base=null,baseG=null;
+  if(style.mode==='mutate'){const sk=thin(raster(ci,seedFam(),'400',P.prop));base=skelGraph(sk);baseG=renderSkel(base,style);}
+  const fresh=()=>style.mode==='mutate'?cloneSkel(base):{nodes:[],paths:Array.from({length:Math.min(style.strokes,2+Math.floor(R()*2))},()=>({q:[rp(),rp(),rp()]}))};
+  const fit=sk=>{renderSkel(sk,style,g);const r=wildRead(g,t,style);
+    /* before the letter reads, the probability of the target letter gives the search a slope to climb */
+    let f=r.ok?1+Math.min(r.s,style.mode==='mutate'?0.6:1):0.5*r.s+0.5*r.lp;f-=r.pen;
+    if(style.mode==='mutate')f+=1.6*style.mutate*novelty(g,baseG);
+    else if(r.ok)f-=0.015*sk.paths.length;
+    return {f,s:r.s,ok:r.ok};};
+  const sigma=style.mode==='mutate'?0.02+0.07*style.mutate:0.06;
+  const mutate=sk=>{const c=cloneSkel(sk),m=R();
+    if(style.mode==='mutate'){
+      if(m<0.45&&c.nodes.length){const i=Math.floor(R()*c.nodes.length),o=base.nodes[i];let q=clampP([c.nodes[i][0]+gauss()*sigma,c.nodes[i][1]+gauss()*sigma]);
+        /* joints stay within reach of where the font put them, so the letter keeps its structure */
+        if(o){const lim=0.04+0.22*style.mutate,dx=q[0]-o[0],dy=q[1]-o[1],d=Math.hypot(dx,dy);if(d>lim)q=[o[0]+dx*lim/d,o[1]+dy*lim/d];}
+        c.nodes[i]=q;}
+      else if(m<0.8&&c.paths.length){const pa=c.paths[Math.floor(R()*c.paths.length)];
+        if(pa.mid.length&&R()<0.6){const i=Math.floor(R()*pa.mid.length);pa.mid[i]=clampP([pa.mid[i][0]+gauss()*sigma,pa.mid[i][1]+gauss()*sigma]);}
+        else{const A=c.nodes[pa.a],Bp=c.nodes[pa.b],k=Math.floor(R()*(pa.mid.length+1)),P0=k===0?A:pa.mid[k-1],P1=k===pa.mid.length?Bp:pa.mid[k];
+          if(pa.mid.length<6)pa.mid.splice(k,0,clampP([(P0[0]+P1[0])/2+gauss()*sigma,(P0[1]+P1[1])/2+gauss()*sigma]));}}
+      else if(c.paths.length>1&&R()<0.3){/* drop a short stroke */let bi=0,bl=1e9;c.paths.forEach((pa,i)=>{const A=c.nodes[pa.a],Bp=c.nodes[pa.b],l=Math.hypot(A[0]-Bp[0],A[1]-Bp[1]);if(l<bl){bl=l;bi=i;}});if(bl<0.25)c.paths.splice(bi,1);}
+    }else{
+      if(m<0.68){const pa=c.paths[Math.floor(R()*c.paths.length)],k=Math.floor(R()*3);pa.q[k]=clampP([pa.q[k][0]+gauss()*sigma,pa.q[k][1]+gauss()*sigma]);
+        if(style.curve<0.99){const A=pa.q[0],C=pa.q[2],mx=(A[0]+C[0])/2,my=(A[1]+C[1])/2,lim=0.05+0.95*style.curve;pa.q[1]=[mx+(pa.q[1][0]-mx)*lim,my+(pa.q[1][1]-my)*lim];}}
+      else if(m<0.82&&c.paths.length<style.strokes)c.paths.push({q:[rp(),rp(),rp()]});
+      else if(m<0.92&&c.paths.length>1)c.paths.splice(Math.floor(R()*c.paths.length),1);
+      else{const pa=c.paths[Math.floor(R()*c.paths.length)],d=[gauss()*0.04,gauss()*0.04];pa.q=pa.q.map(p=>clampP([p[0]+d[0],p[1]+d[1]]));}
+    }
+    return c;};
+  const runs=[],nRuns=style.cands+1,steps=Math.round(style.effort*1.4);let t0=performance.now();
+  for(let run=0;run<nRuns;run++){
+    let cur=fresh(),cs=fit(cur),bestK=cur,bestS=cs;
+    for(let it=0;it<steps;it++){
+      /* annealing: early on, slightly worse shapes are accepted so a run can leave a dead end */
+      const c=mutate(cur),r=fit(c),temp=0.04*(1-it/steps);if(r.f>=cs.f-temp*R()){cur=c;cs=r;if(r.f>bestS.f){bestK=c;bestS=r;}}
+      if(performance.now()-t0>14){await yieldUI();if(id!==WILD.job)return null;t0=performance.now();}
+    }
+    runs.push({sk:bestK,score:bestS});
+    if(onProgress)onProgress((run+1)/nRuns);
+  }
+  runs.sort((a,b)=>b.score.f-a.score.f);
+  /* keep distinct candidates */
+  const keep=[],gs=[];
+  for(const r of runs){if(keep.length>=style.cands)break;const gg=renderSkel(r.sk,style);
+    if(gs.some(o=>novelty(gg,o)<0.12))continue;keep.push(r);gs.push(gg);}
+  for(const [i,r] of keep.entries())r.g=gs[i];
+  /* polish with the real OCR engines when they are loaded: a short search scored by Tesseract and PaddleOCR
+     (the custom reader only approximates them), on the two best candidates */
+  const engines=[[TESS,readTess],[PADDLE,readPaddle]].filter(e=>e[0].state==='ready');
+  if(engines.length){
+    const ocrFit=async sk=>{const gg=renderSkel(sk,style);let f=0;for(const [,rd] of engines){const r=await rd(gg,t);f+=r.correct?1+r.margin:r.margin*0.5;}
+      const c=fit(sk);return {f:f+0.3*c.f,g:gg};};
+    for(const r of keep.slice(0,2)){
+      let cur=r.sk,cs=await ocrFit(cur);if(id!==WILD.job)return null;
+      for(let it=0;it<40;it++){const c=mutate(cur),q=await ocrFit(c);if(id!==WILD.job)return null;if(q.f>=cs.f){cur=c;cs=q;}}
+      r.sk=cur;r.g=cs.g;r.polished=true;
+    }
+  }
+  return keep;
+}
+/* every reader that is on votes on a candidate */
+async function verifyCandidate(c,ci,style){
+  const ch=GLYPHS[ci],t=CHARS.indexOf(ch),g=c.g,votes=[];
+  features(g,fbuf);
+  votes.push(['neural',grouped(nnProbs(fbuf),63,t).correct]);
+  votes.push(['template',grouped(tplProbs(fbuf),NC,t).correct]);
+  if(CR){crRun(g);let bi=0,bp=0;for(let k=0;k<63;k++)if(crP[k]>bp){bp=crP[k];bi=k;}votes.push(['custom',GROUP[bi]===GROUP[t]]);}
+  if(TESS.state==='ready'){const r=await readTess(g,t);votes.push(['Tesseract',r.correct]);}
+  if(PADDLE.state==='ready'){const r=await readPaddle(g,t);votes.push(['PaddleOCR',r.correct]);}
+  c.votes=votes;c.agree=votes.filter(v=>v[1]).length;
+  return c;
+}
+function thumb(g,cv,ink){
+  cv.width=W;cv.height=H;const x=cv.getContext('2d'),im=x.createImageData(W,H);
+  const col=ink||[24,22,20];
+  for(let i=0;i<N;i++){const o=i*4;if(g[i]){im.data[o]=col[0];im.data[o+1]=col[1];im.data[o+2]=col[2];im.data[o+3]=255;}else im.data[o+3]=0;}
+  x.putImageData(im,0,0);return cv;
+}
+/* -------- searching a set of letters, one at a time, with progress -------- */
+async function runWildSearch(letters){
+  const style=wildStyle();if(style.mode==='font')return;
+  const id=++WILD.job;WILD.busy=true;loadingHidden=false;$('loadStop').hidden=false;
+  if(!T)buildTemplates();
+  const foot=$('loadFoot');foot.textContent='';
+  const list=letters||GLYPHS.split('').filter(ch=>CHARS.includes(ch)&&inScope(ch,$('scope').value));
+  const t0=performance.now();
+  for(let n=0;n<list.length;n++){
+    const ch=list[n],ci=GLYPHS.indexOf(ch);
+    const eta=n?Math.round((performance.now()-t0)/n*(list.length-n)/1000):null;
+    showLoading((style.mode==='mutate'?'Mutating skeletons':'Searching for wild skeletons')+': '+ch,'letter '+(n+1)+' of '+list.length+(eta!=null?' · about '+(eta>90?Math.round(eta/60)+' min':eta+' s')+' left':''),n/list.length);
+    const cands=await searchLetter(ci,style,id,f=>{$('loadBar').value=(n+f)/list.length;});
+    if(cands===null||id!==WILD.job){WILD.busy=false;return;}
+    for(const c of cands)await verifyCandidate(c,ci,style);
+    cands.sort((a,b)=>(b.agree-a.agree)||(b.score.f-a.score.f));
+    WILD.cands[ch]={style,list:cands};
+    if(cands[0]){const cv=thumb(cands[0].g,document.createElement('canvas'));cv.title=ch;foot.append(cv);}
+  }
+  WILD.busy=false;$('loadStop').hidden=true;hideLoading();$('loadFoot').textContent='';
+  $('wildMsg').textContent='Found skeletons for '+list.length+(list.length===1?' letter':' letters')+'. Choose the ones you like, then grow.';
+  openPicker(letters&&letters.length===1?letters:null);
+}
+/* -------- the picker -------- */
+function openPicker(only){
+  const host=$('pickRows');host.textContent='';
+  const chars=(only||Object.keys(WILD.cands)).filter(ch=>WILD.cands[ch]);
+  if(!chars.length){$('wildMsg').textContent='Search for skeletons first.';return;}
+  for(const ch of chars){
+    const row=document.createElement('div');row.className='pickrow';
+    const lab=document.createElement('div');lab.className='picklab';lab.textContent=ch;row.append(lab);
+    const opts=document.createElement('div');opts.className='pickopts';row.append(opts);
+    const {list}=WILD.cands[ch];
+    if(!WILD.cands[ch].sel&&WILD.cands[ch].sel!==-1)WILD.cands[ch].sel=list.length?0:-1;
+    const mk=(i,label,g,votes)=>{const b=document.createElement('button');b.type='button';b.className='pickopt';b.setAttribute('aria-pressed',String(WILD.cands[ch].sel===i));
+      if(g)b.append(thumb(g,document.createElement('canvas')));else{const s=document.createElement('span');s.className='pickfont';s.textContent=ch;b.append(s);}
+      const cap=document.createElement('small');cap.textContent=label;b.append(cap);
+      if(votes)b.title=votes.map(v=>v[0]+(v[1]?' reads it':' does not read it')).join(' · ');
+      b.addEventListener('click',()=>{WILD.cands[ch].sel=i;for(const o of opts.children)o.setAttribute('aria-pressed',String(o===b));});
+      opts.append(b);};
+    list.forEach((c,i)=>mk(i,c.agree+' of '+c.votes.length+' readers',c.g,c.votes));
+    mk(-1,'font skeleton',null,null);
+    const again=document.createElement('button');again.type='button';again.className='pickagain';again.textContent='Search again';
+    again.addEventListener('click',async()=>{WILD.salt=(WILD.salt|0)+1;closePicker();await runWildSearch([ch]);});
+    row.append(again);host.append(row);
+  }
+  $('picker').hidden=false;$('pickUse').focus();
+}
+function closePicker(){$('picker').hidden=true;}
+function usePicked(){
+  let n=0;
+  for(const [ch,c] of Object.entries(WILD.cands)){
+    if(c.sel>=0&&c.list[c.sel]){WILD.chosen[ch]={sk:c.list[c.sel].sk,style:{weight:c.style.weight,curve:c.style.curve,lean:c.style.lean},mode:c.style.mode};n++;}
+    else delete WILD.chosen[ch];
+  }
+  closePicker();
+  $('wildMsg').textContent=n?'Growing from '+n+' wild '+(n===1?'skeleton':'skeletons')+'.':'Back to font skeletons.';
+  pushUndo();
+  for(const st of G){if(WILD.chosen[st.ch])st.locked=false;}
+  regenerate('wild');scheduleSave();
+}
+function wildPanels(){
+  const m=$('skelSource').value;$('wildPanel').hidden=m==='font';
+  $('wStrokesCtl').hidden=m!=='wild';$('wMutateCtl').hidden=m!=='mutate';$('wCurveCtl').querySelector('label').textContent=m==='wild'?'Curviness':'Smoothing';
+  for(const id of ['wCands','wEffort','wStrokes','wMutate','wWeight','wCurve','wLean','wOrig'])$(id+'Out').textContent=$(id).value+(['wMutate','wWeight','wCurve','wOrig'].includes(id)?'%':id==='wLean'?'°':'');
+  $('inspWild').hidden=m==='font';
+}
+for(const id of ['wCands','wEffort','wStrokes','wMutate','wWeight','wCurve','wLean','wOrig'])$(id).addEventListener('input',e=>{e.stopPropagation();wildPanels();});
+$('skelSource').addEventListener('change',()=>{wildPanels();if($('skelSource').value!=='font'&&!Object.keys(WILD.cands).length)runWildSearch();});
+$('wildSearch').addEventListener('click',()=>{WILD.salt=(WILD.salt|0)+1;runWildSearch();});
+$('wildPickOpen').addEventListener('click',()=>openPicker());
+$('wildReset').addEventListener('click',()=>{WILD.chosen={};WILD.cands={};$('skelSource').value='font';wildPanels();regenerate();$('wildMsg').textContent='Back to font skeletons.';scheduleSave();});
+$('pickUse').addEventListener('click',usePicked);
+$('pickClose').addEventListener('click',closePicker);
+$('picker').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closePicker();}});
+$('loadStop').addEventListener('click',()=>{WILD.job++;WILD.busy=false;$('loadStop').hidden=true;hideLoading();if(Object.keys(WILD.cands).length)openPicker();});
+$('inspWild').addEventListener('click',()=>{if(!INSP)return;const ch=GLYPHS[INSP.ci];if(!CHARS.includes(ch))return;closeInspector();WILD.salt=(WILD.salt|0)+1;runWildSearch([ch]);});
+
+window.AutomataType={loadUpload:async(buf,name)=>{const fam='ATL Upload '+(++uploadN),ff=new FontFace(fam,buf);await ff.load();document.fonts.add(ff);useUploadedFont(fam,name);},openInspector,setPar:p=>{for(const [k,v] of Object.entries(p))$(k).value=v;parChanged();},buildFont,state:()=>({G,ALT,altReady,finished,P,W,H,LOOSE,UNDO,REDO}),projectData,loadProject,buildFamily,ensureTess,readTess:(g,ci)=>readTess(g,ci),tessState:()=>({state:TESS.state,source:TESS.source,workers:TESS.slots.length}),legibility:(g,ci)=>legibility(g,ci,false),pairCheck,pairs:()=>PAIRK,rescueSkipped:()=>RESCUE_SKIPPED,wild:WILD,runWildSearch,usePicked,ensurePaddle,readPaddle:(g,ci)=>readPaddle(g,ci),paddleState:()=>({state:PADDLE.state,source:PADDLE.source}),customReader:g=>{if(!CR)return null;crRun(g);return {probs:Array.from(crP),score:Array.from(crS)};},
+  /* a letter's five growth stages (skeleton to fully grown) as 0/1 grids */
+  frames:ci=>{const st=G[ci];if(!st)return null;const out=[];
+    for(let j=0;j<=M;j++){if(st.discs){const gm=Math.round(j/M*st.gens);out.push(Array.from(rasterDiscs(st.discs.filter(d=>d.gen<=gm))));}
+      else if(st.hist){const L=st.hist.length-1;out.push(Array.from(unpackBits(st.hist[Math.round(j/M*L)])));}
+      else out.push(Array.from(st.cur));}
+    return out;}};
+$('pairCheck').addEventListener('click',()=>{if(!finished){$('pairMsg').textContent='Wait for growth to finish first.';return;}pairCheck();});
+$('nSteps').addEventListener('input',()=>{$('nStepsOut').textContent=$('nSteps').value;});$('nStepsOut').textContent=$('nSteps').value;
+buildCards();showPanels();outputs();readPar();formatUI();seedCredit();wildPanels();boot();
 })();

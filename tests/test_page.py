@@ -82,6 +82,49 @@ async def main():
                 const gs=s.G.filter(g=>C.includes(g.ch));const out=await Promise.all(gs.map(g=>AutomataType.readTess(g.cur,g.ci)));return [out.filter(o=>o.correct).length,gs.length]})()""")
             check('Tesseract reads most grown letters', r[0] >= 0.75 * r[1], f'{r[0]} / {r[1]}')
 
+        st = await page.evaluate('AutomataType.paddleState()')
+        ok = await page.evaluate('AutomataType.ensurePaddle()')
+        st = await page.evaluate('AutomataType.paddleState()')
+        check('PaddleOCR starts from the bundled copy', ok and st['source'] == 'bundled', json.dumps(st))
+        if ok:
+            r = await page.evaluate("""(async()=>{const s=AutomataType.state(),C='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+                const gs=s.G.filter(g=>C.includes(g.ch));let n=0;for(const g of gs)if((await AutomataType.readPaddle(g.cur,g.ci)).correct)n++;return [n,gs.length]})()""")
+            check('PaddleOCR reads most grown letters', r[0] >= 0.7 * r[1], f'{r[0]} / {r[1]}')
+
+        cr = await page.evaluate("(()=>{const s=AutomataType.state(),r=AutomataType.customReader(s.G[0].cur);return r&&r.probs.indexOf(Math.max(...r.probs))})()")
+        check('custom reader is built in and reads A', cr == 0)
+        detail = await page.evaluate("AutomataType.state().G[0].res.detail")
+        check('custom reader judges growth', 'custom' in detail, detail)
+
+        for mode in ('wild', 'mutate'):
+            await page.evaluate(f"const e=document.getElementById('skelSource');e.value='{mode}';document.getElementById('wEffort').value=150;e.dispatchEvent(new Event('input',{{bubbles:true}}))")
+            await page.evaluate("AutomataType.runWildSearch(['k','o'])")
+            n = await page.evaluate("Object.values(AutomataType.wild.cands).reduce((a,c)=>a+c.list.length,0)")
+            picker = await page.evaluate("!document.getElementById('picker').hidden")
+            check(f'{mode} skeleton search finds candidates and opens the picker', n >= 2 and picker, f'{n} candidates')
+            await page.click('#pickUse')
+            await page.wait_for_timeout(500)
+            await page.wait_for_function('AutomataType.state().finished', timeout=300000)
+            used = await page.evaluate("Object.keys(AutomataType.wild.chosen).length")
+            check(f'{mode} skeletons are used for growth', used >= 1, f'{used} letters')
+        await page.evaluate("document.getElementById('wildReset').click()")
+        await page.wait_for_timeout(500)
+        await page.wait_for_function('AutomataType.state().finished && AutomataType.state().altReady', timeout=300000)
+
+        await page.evaluate('AutomataType.pairCheck()')
+        msg = await page.evaluate("document.getElementById('pairMsg').textContent")
+        check('pair check reads every letter pair', '3,844' in msg, msg[:90])
+
+        has = await page.evaluate("typeof FAIL_W!=='undefined'||document.documentElement.innerHTML.includes('FAIL_W=')")
+        check('seed-failure predictor is built in', has)
+        models = await page.evaluate("[...document.querySelectorAll('#model button')].map(b=>b.textContent)")
+        if 'Neural growth' in models:
+            await page.evaluate("[...document.querySelectorAll('#model button')].find(b=>b.textContent==='Neural growth').click()")
+            await page.wait_for_timeout(500)
+            await page.wait_for_function('AutomataType.state().finished', timeout=300000)
+            read = await page.evaluate("document.getElementById('tRead').textContent")
+            check('neural growth grows a readable alphabet', int(read.split('/')[0]) >= 55, read)
+
         check('no script errors', not page.errors and not page2.errors, '; '.join(page.errors + page2.errors)[:300])
         await browser.close()
 

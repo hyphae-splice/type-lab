@@ -38,9 +38,23 @@ Settings are grouped in folding sections.
 
 **Shape.** *Growth band* is how far ink may spread from the skeleton. *Contrast* and *Stress angle* make the band wider along one direction, for thick–thin strokes. *Stop at stroke weight* ends growth early. *Chaos* adds noise, and *Grain* biases growth horizontally or vertically. You can also keep skeleton cells alive and mirror symmetric letters.
 
-**Legibility.** *Legibility floor* is the minimum score a step must keep. *Attempts per generation* is how many softened versions of a refused step are tried, *Patience* how many refusals before a letter stops, and *Rescue* how many times a failing letter is regrown from new seeds. *Readers* chooses the neural reader, the template matcher and Tesseract, and how their scores combine (average or strictest). See [Readers and OCR](ocr.md).
+**Legibility.** *Legibility floor* is the minimum score a step must keep. *Attempts per generation* is how many softened versions of a refused step are tried, *Patience* how many refusals before a letter stops, and *Rescue* how many times a failing letter is regrown from new seeds. *Readers* chooses which readers judge growth and how their scores combine (average or strictest):
 
-**Skeleton.** Pick a skeleton font, or upload one. Then choose the seed type (centreline, outline, stripes, points or solid), the character set (Basic: 74 characters, or Latin-1: 191), skeleton weight, spur pruning and the random seed.
+- the **custom reader**, distilled from Tesseract and PaddleOCR (on by default);
+- the original **neural reader** and the **template matcher**;
+- **Tesseract** and **PaddleOCR**, the real OCR engines. These are slow, and download on first use with a loading panel.
+
+See [Readers and OCR](ocr.md) for how they compare.
+
+**Skeleton.** *Skeleton source* decides where skeletons come from:
+
+- **Font skeletons** (the default) are traced from a font.
+- **Mutated font skeletons** turn the font skeleton into joints and strokes, then move joints, bend strokes and drop short ones. They change it as far as the readers allow; *How far to mutate* sets how much change the search is rewarded for.
+- **Wild strokes** are searched from random curved pen strokes, with no font involved, until the readers agree each letter reads. *Most strokes per letter* caps the count.
+
+Both wild sources share a style across the alphabet, so the letters belong together: stroke weight, curviness (or smoothing), lean, and *Push away from known fonts*, which penalises shapes that look like the template fonts. Choosing a wild source starts a search. Letters are searched one at a time, with a progress panel that shows each letter's best candidate as it is found; you can keep working, or stop early. Then **Choose skeletons** shows several candidates per letter, ranked by how many readers read them (hover for each reader's verdict). Pick one per letter, or keep the font skeleton, and **Grow with these skeletons**. *Search again* on a row re-searches just that letter, and *New wild skeleton* in the letter inspector does the same from a glyph card. Wild skeletons are saved in projects and undo, and they work on every grid size.
+
+The rest of the section applies to every source. Pick a skeleton font, or upload one. Then choose the seed type (centreline, outline, stripes, points or solid), the character set (Basic: 74 characters, or Latin-1: 191), skeleton weight, spur pruning and the random seed.
 
 **Proportions.** x-height, ascenders, descenders, cap height and width remap the letters before they are thinned. The readers judge letters with these changes undone, so a tall x-height is not counted as a misreading.
 
@@ -52,6 +66,7 @@ Click a glyph card to open the letter:
 
 - **Regrow this letter** with the current settings (a different automaton if you like).
 - **Lock** keeps it through later regrows.
+- **New wild skeleton** (when the skeleton source is mutated or wild) searches new skeletons for just this letter.
 - **Edit cells / Edit bulbs:** click or drag to add or remove cells, or click to add or remove bulbs. Edits lock the letter, apply to every alternate, and grow in naturally when you replay growth. **Undo edits** restores the grown letter.
 
 ## 5. Reshape
@@ -72,6 +87,8 @@ standard neighbours (nXn, HXH, 0X0). With *Fix letters that crowd their neighbou
 taken back. Letters that still crowd are regrown a few times, judged in that company, and a new
 growth is kept only if it reads better there and still reads well on its own. Anything left is
 listed under the specimen and marked on its card.
+
+**Check every letter pair** (under *More font options*) goes further. The custom reader reads both letters of every ordered pair of letters and digits, 3,844 pairs, in a few seconds. Crowded pairs get pair kerning (extra space for that pair only), a step at a time, and steps that do not help are taken back. Pair kerning goes into the exported font's kerning table and is saved with the project.
 
 ## 7. Export
 
@@ -95,5 +112,6 @@ current settings and keeps Width, Slant and Round corners as axes.
 - Lenia gives the richest texture. Raise the growth band and generations for heavier letters.
 - Reaction–diffusion is the slowest model; try the 32 × 40 grid first.
 - Script skeletons (Chancery) are hard for every reader. Lower the floor or lock the letters you like.
-- Tesseract makes growth several times slower. Use it for a final check, or turn it on, regrow, then turn it off.
+- Tesseract and PaddleOCR make growth several times slower. The custom reader gives you most of their judgement at a fraction of the cost. Use the real engines for a final check, or turn them on before choosing wild skeletons, so their votes appear in the picker.
+- Wild searches take about a second per letter at the default effort. Search one case at a time with *Apply changes to*, or one letter from the inspector.
 - If a regrow ruins letters you liked, press **Undo regrow**.

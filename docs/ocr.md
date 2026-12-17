@@ -1,8 +1,9 @@
 # Readers and OCR
 
-The page judges legibility with up to three readers. Two are always available and fast; the third,
-Tesseract, is an established OCR engine that gives an outside opinion at a much higher cost. This
-page records how Tesseract is set up, what it measured, and which other OCR engines were evaluated.
+The page judges legibility with up to five readers. Three are always available and fast: the custom
+reader (distilled from the two OCR engines), the original neural reader and the template matcher. Two are
+real OCR engines, Tesseract and PaddleOCR, which give outside opinions at a much higher cost. This page
+records how the engines are set up, how all the readers compare, and which other engines were evaluated.
 
 ## Tesseract in the page
 
@@ -45,20 +46,55 @@ the files in `vendor/tesseract/` from the `tesseract.js`, `tesseract.js-core` an
 `@tesseract.js-data/eng` npm packages, update the CDN fallback version in `tessSource`, and run
 `tests/test_page.py`.
 
+## PaddleOCR in the page
+
+**Status: working.** The PP-OCRv4 recogniser runs on ONNX Runtime Web 1.31.1, bundled in `vendor/onnxruntime/`
+(15 MB, WebAssembly with SIMD) and `vendor/paddleocr/` (10.8 MB model and its character list). Where those
+folders are absent, it loads from jsDelivr. Tick *PaddleOCR* under Legibility → Readers; a loading panel shows the
+download. Each glyph is drawn as for Tesseract, scaled to 48 px tall, and a letter's confidence is the
+probability of its best frame, restricted to letters and digits.
+
+| | Result |
+|---|---|
+| Start-up from the bundled copy | about 2 s |
+| Full alphabet grown with neural, template and PaddleOCR | 59 s; 62 of 62 read |
+| Quantising the model to int8 | only 2% smaller (most weight is in convolutions that do not quantise); not used |
+
+## Which reader is best?
+
+All four readers were compared on glyphs from 31 held-out fonts, grown in the page by every automaton
+(`train/distill/evaluate.py`):
+
+| Test | Original neural | Tesseract | PaddleOCR | Custom |
+|---|---|---|---|---|
+| Letters both OCR engines can read: read correctly | 96.0% | 100% | 100% | 96.8% |
+| Every growth stage: read as the intended letter | 90.1% | 48.0% | 50.2% | 69.7% |
+| Pixel shapes made to fool the original reader: fooled | 26.4% | 2.7% | 0.0% | 0.7% |
+| Stroke shapes made to fool the original reader: fooled | 30.9% | 3.2% | 0.9% | 2.8% |
+| Growth stages: agrees with the two engines' combined reading | 46.9% | 56.7% | 83.4% | 68.6% |
+| Letters beside neighbours: agrees with the combined reading | 44.8% | 54.2% | 83.6% | 67.7% |
+| Time per glyph in Chrome | under 0.1 ms | about 16 ms | about 20 ms | about 1 ms |
+
+- **Tesseract and PaddleOCR are about equally strict** and disagree with each other often. PaddleOCR reads stippled and broken growth slightly better; Tesseract reads clean, thin letters slightly better. Neither can be fooled by shapes tuned against the original reader.
+- **The original neural reader is lenient.** It reads 90% of growth stages as the intended letter where the engines read about half, and about a quarter of the fooling shapes fool it. Wild skeleton search exposed this: searched against it alone, scribbles score 100%.
+- **The custom reader is the combination you asked about:** one small network trained to imitate both engines at once (see [distillation](distillation.md)). It keeps real letters (96.8%), is almost never fooled (it reads 0.6% of the fooling shapes both engines reject, against the original's 27.8%), and runs about 20 times faster than either engine. It approximates them, though: on everything it agrees with their combined reading about 69% of the time.
+
+**Recommendation.** The custom reader is the default in the growth loop and in wild skeleton search. Use the
+real engines as the final check: turn them on before choosing wild skeletons, and their votes appear in
+the picker and they polish the top candidates. You can also turn them on for a final regrow.
+
 ## Other OCR engines evaluated
 
 | Engine | Runs in the browser via | Size | Status here |
 |---|---|---|---|
-| **PaddleOCR PP-OCRv4 recogniser** (`@gutenye/ocr-models`, ONNX) | onnxruntime-web | 10.8 MB model, plus the ONNX Runtime WebAssembly build | **Measured:** 51 of 62 on the same glyphs (restricted to letters and digits), about 5 ms each in native onnxruntime on a server CPU. Misses: F→T, f→t, g→9, h→n, j→J, q→g, r→s, t→e, u→a, z→2, 1→g |
+| **PaddleOCR PP-OCRv4 recogniser** (`@gutenye/ocr-models`, ONNX) | onnxruntime-web | 10.8 MB model, plus the ONNX Runtime WebAssembly build | **Now built in** (above). |
 | PaddleOCR PP-OCRv5 (`ppu-paddle-ocr`, `paddleocr`, `@paddleocr/paddleocr-js`) | onnxruntime-web | similar | Not tested. Newer recognisers with official and community browser SDKs |
 | TrOCR (small printed) via Transformers.js | ONNX Runtime web / WebGPU | tens of MB | Not tested. Reads text lines; heavy for one glyph at a time |
 | Florence-2 via Transformers.js | WebGPU | 0.23 B parameters and up | Not tested. A general vision model; far too heavy to run thousands of times per alphabet |
 | Scribe.js | Tesseract.js fork | as Tesseract | Not tested. Improves Tesseract for documents; its fork's changes are AGPL, which would not fit an MIT project |
 | docTR (TensorFlow.js) | TensorFlow.js | about 10 MB | Not tested. Document OCR (detect, then recognise words) |
 
-### Recommendation
+### Notes
 
-- **Keep Tesseract as the bundled outside opinion.** It is the most accurate engine we measured on grown glyphs, it is small enough to self-host, and it costs nothing until it is switched on.
-- **PaddleOCR is not worth adding as a fourth reader yet.** It was less accurate here and would add about 11 MB plus ONNX Runtime. It makes more sense as a *teacher* for a distilled reader (see below), where its disagreements with Tesseract are useful.
-- **Large vision models (TrOCR, Florence-2) do not suit this loop.** The page calls a reader thousands of times per alphabet; a model that takes hundreds of milliseconds per call would turn a 7-second grow into hours.
-- **The best path to better reading is distillation:** train the small in-page reader to imitate Tesseract and PaddleOCR on grown glyphs. You keep the outside opinions at the cost of the reader the page already runs. See [Distillation ideas](distillation.md).
+- An English-only PaddleOCR recogniser (about 7 MB, 95 characters) or a PP-OCRv5 model would be smaller or more accurate than the bundled Chinese/English one; either drops in by replacing `vendor/paddleocr/`.
+- Large vision models (TrOCR, Florence-2) do not suit this loop: the page calls a reader thousands of times per alphabet.

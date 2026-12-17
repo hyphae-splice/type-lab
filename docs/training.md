@@ -62,3 +62,7 @@ feed the inputs through the page's `nnProbs` and compare.
 
 To add a skeleton, add a row to `SRC` in `subset_seeds.py`, rerun it, and rebuild. Make sure the
 font's licence allows redistribution and modification, and add it to `THIRD_PARTY_NOTICES.md`.
+
+## Distillation
+
+The custom reader, pair reader and seed-failure predictor are trained by the pipeline in `train/distill/`; see [Distillation](distillation.md).

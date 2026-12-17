@@ -74,3 +74,31 @@ button.linkish{background:none;border:0;padding:0;color:var(--accent);text-decor
 #miniCanvas{display:block;width:100%;height:auto;max-height:24vh;object-fit:contain;object-position:left top;cursor:pointer}
 #miniHide{position:absolute;top:6px;right:6px;width:28px;height:28px;padding:0;line-height:1}
 @media (min-width:861px){.mini{display:none!important}}
+
+.loading{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 55%,transparent);backdrop-filter:blur(2px)}
+.loading[hidden]{display:none}
+.loadcard{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px 22px;width:min(420px,90vw);box-shadow:0 10px 40px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:10px}
+.loadtitle{font-family:var(--display);font-weight:600;font-size:15px;margin:0}
+.loadcard progress{width:100%;height:8px;accent-color:var(--accent)}
+.loadfoot:empty{display:none}
+.loadfoot{display:flex;flex-wrap:wrap;gap:4px}
+.loadfoot canvas{width:34px;height:42px;border:1px solid var(--line);border-radius:3px;background:var(--bg)}
+#loadHide{align-self:flex-start}
+
+.wildpanel{display:flex;flex-direction:column;gap:10px;padding:10px 12px;border:1px dashed var(--line);border-radius:6px}
+.wildpanel[hidden]{display:none}
+.picker{position:fixed;inset:0;z-index:25;background:color-mix(in srgb,var(--bg) 60%,transparent);display:flex;align-items:center;justify-content:center}
+.picker[hidden]{display:none}
+.pickcard{background:var(--surface);border:1px solid var(--line);border-radius:8px;width:min(920px,94vw);max-height:90vh;display:flex;flex-direction:column;gap:10px;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.2)}
+.pickcard h2{margin:0;font-family:var(--display);font-size:16px}
+.pickrows{overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+.pickrow{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.picklab{font-family:var(--display);font-size:22px;width:34px;text-align:center;flex:none}
+.pickopts{display:flex;flex-wrap:wrap;gap:6px;flex:1}
+.pickopt{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer}
+.pickopt canvas{width:48px;height:60px;image-rendering:pixelated}
+.pickopt .pickfont{width:48px;height:60px;display:flex;align-items:center;justify-content:center;font-size:30px;color:var(--muted)}
+.pickopt small{font-size:10px;color:var(--muted)}
+.pickopt[aria-pressed=true],.pickopt[aria-pressed=true]:hover{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent);background:var(--bg);color:inherit}
+.pickagain{flex:none}
+.pickfoot{justify-content:flex-end}
