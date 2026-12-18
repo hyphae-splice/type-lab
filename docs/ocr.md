@@ -53,7 +53,7 @@ To upgrade again, replace the files in `vendor/tesseract/` from the `tesseract.j
 
 The Coral default is harder for Tesseract than the old Lenia default (41 against 54 of 62), mostly
 because its crusty edges read as noise in single-character mode; the custom reader and PaddleOCR
-are less affected. The test suite's Tesseract threshold is 60% for this reason.
+are less affected. Growth is random, so the count varies between runs (35 to 41 of 62 seen); the test suite's Tesseract threshold is 50% for this reason.
 
 ## PaddleOCR in the page
 
