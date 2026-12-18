@@ -29,8 +29,24 @@ readings: synthetic shapes take the "not a letter" class where the engines rejec
 plain JavaScript in about 1 ms per glyph, with 79 KB of int8 weights. The JavaScript and PyTorch versions agree
 on every test glyph's top answer.
 
-Results on held-out fonts, from [Readers and OCR](ocr.md): the custom reader reads 96.8% of the letters both
+Results on held-out fonts, from [Readers and OCR](ocr.md): the custom reader reads 97.0% of the letters both
 engines read, and is fooled by 0.6% of the shapes both engines reject; the original reader is fooled by 27.8%.
+
+### Hard negatives
+
+Wild skeleton search is an optimiser pointed at the custom reader, so it finds the reader's blind spots.
+`mine.py` does the same on purpose: it hill-climbs stroke shapes until the student reads them as a chosen
+letter (1,300 shapes in two processes). `teach_mined.py` has Tesseract and PaddleOCR label them and appends
+them to `teach.npz` as kind 4, with one in five held out. The engines agreed with the student on only 123 of
+the 1,300. Retraining on the rest changed the held-out numbers like this:
+
+| | Before | After |
+|---|---|---|
+| Mined shapes both engines reject, read as the target by the custom reader | 17.0% | 2.2% |
+| Legible growth read correctly | 96.8% | 97.0% |
+| Growth agreeing with the OCR consensus | 68.6% | 68.7% |
+
+So the reader is much harder to fool, and costs nothing on real letters.
 
 ## 2. One score instead of three readers
 
@@ -86,6 +102,8 @@ cd train/distill
 python3 harvest.py                      # 30 min: glyphs grown in the page (needs Chrome)
 python3 synth.py                        # 15 min: junk, scribbles and fooling shapes
 python3 teach.py --paddle rec.onnx --keys ppocr_keys_v1.txt     # 15 min: Tesseract and PaddleOCR labels
+python3 mine.py --n 650 --part 0 --out mined0.npz & python3 mine.py --n 650 --part 1 --out mined1.npz; wait   # 40 min: hard negatives
+python3 teach_mined.py --paddle rec.onnx --keys ppocr_keys_v1.txt
 python3 train_student.py && cp student.json ../custom_reader.json
 python3 evaluate.py                     # the comparison table in docs/ocr.md
 python3 nca.py && cp nca.json ../nca.json
@@ -100,4 +118,5 @@ Tesseract 5 with English data (`libtesseract`), and the PaddleOCR model from `ve
 
 - **Bigger students, more teachers.** The student is deliberately tiny. A wider network, trained longer, could close more of the gap to the engines' combined reading (69% today). Further OCR engines could join as teachers.
 - **Style-conditioned neural growth.** Several automata, one per look (stipple, coral, bulbs), or one conditioned on a style code, trained on each model's harvest.
-- **A worker or WebGPU.** The custom reader and the neural automaton are plain arrays and loops, so both can move off the main thread or onto the GPU. That would speed up wild skeleton search and growth.
+- **Mining in rounds.** Hard negatives were mined once. Mining again against the retrained student, and repeating, should push the fooled rate lower still.
+- **Growth in a worker, or WebGPU.** Wild search already runs in workers. Growth itself and the custom reader in the growth loop still run on the main thread, and could move to a worker or the GPU.

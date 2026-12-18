@@ -306,7 +306,7 @@ async function tessSource(){
   const abs=u=>new URL(u,document.baseURI).href;
   try{const r=await fetch(abs(TESS_LOCAL+'tesseract.min.js'),{method:'HEAD',cache:'no-store'});
     if(r.ok)return {name:'bundled',script:abs(TESS_LOCAL+'tesseract.min.js'),opts:{workerPath:abs(TESS_LOCAL+'worker.min.js'),corePath:abs(TESS_LOCAL+'core'),langPath:abs(TESS_LOCAL+'lang'),gzip:true,cacheMethod:'none'}};}catch(e){}
-  return {name:'CDN',script:CDN+'tesseract.js@5.1.1/dist/tesseract.min.js',preload:true,opts:{workerPath:CDN+'tesseract.js@5.1.1/dist/worker.min.js',corePath:CDN+'tesseract.js-core@5.1.1',langPath:abs('tess'),gzip:false}};
+  return {name:'CDN',script:CDN+'tesseract.js@7.0.0/dist/tesseract.min.js',preload:true,opts:{workerPath:CDN+'tesseract.js@7.0.0/dist/worker.min.js',corePath:CDN+'tesseract.js-core@7.0.0',langPath:abs('tess'),gzip:false}};
 }
 function ensureTess(){
   if(TESS.promise)return TESS.promise;
@@ -999,6 +999,9 @@ async function wordCheck(round,track,fixedN){
 /* letters still crowded after spacing are regrown with new seeds, judged between the neighbours that crowded them;
    a new growth is kept only if it reads clearly on its own and better in that company */
 async function fixCrowded(weak){
+  try{return await fixCrowdedInner(weak);}finally{altStatus=altReady&&P.variants>1?P.variants+' alternates per letter':'';transport();}
+}
+async function fixCrowdedInner(weak){
   const id=job,list=[...weak].filter(([ci])=>{const st=G[ci];return st&&!st.locked&&!st.edited&&!st.crowdTried&&!st.res.unchecked;});
   if(!list.length)return 0;
   const tries=Math.max(2,P.rescue||0);let fixed=0;
@@ -1169,7 +1172,7 @@ function paintFacet(ctx,st,x0,y0,off,c,lights){
 let G=[],ALT=[],altReady=false,altStatus='';
 let paused=false,waiter=null,tickNo=0,finished=false;
 function clock(){return new Promise(res=>{if(paused){waiter=res;return;}const sp=+$('speed').value;setTimeout(res,sp>=31?0:1000/sp);});}
-function transport(){
+function transport(){if(typeof splashTick==='function')splashTick();
   $('play').textContent=finished?'Replay':(paused?'Play':'Pause');
   $('stepBtn').disabled=finished;
   const sp=+$('speed').value;$('speedOut').textContent=sp>=31?'instant':(sp+' gen/s');
@@ -1370,8 +1373,8 @@ function drawCard(ci){
   k.el.title=r.detail+' · stroke weight ≈ '+st.weight.toFixed(1)+' cells'+(st.word?' · between neighbours in “'+st.word.word+'”: '+Math.round(st.word.score*100)+'%':'');
 }
 function variantState(k,ci){return k===0||G[ci].edited||!ALT[k-1]?G[ci]:ALT[k-1][ci];}
-function layout(maxCells){
-  const text=$('specText').value,out=[],V=altReady?P.variants:1,space=0.28*BASE;let x=0,line=0;
+function layout(maxCells,txt){
+  const text=txt!=null?txt:$('specText').value,out=[],V=altReady?P.variants:1,space=0.28*BASE;let x=0,line=0;
   for(const word of text.split(/\s+/)){
     const gl=[];let w=0,prev=null,idx=0;
     for(const ch of word){const ci=GLYPHS.indexOf(ch);if(ci<0||!G[ci]){idx=0;prev=null;continue;}
@@ -1400,6 +1403,71 @@ function drawSpecimen(){
   }
   flushLights(ctx,c);LB=null;
   if(typeof miniUI==='function'){miniUI();scheduleSize();}
+}
+/* paint any text in the grown face onto a context; returns the number of lines */
+function paintTextAt(ctx,txt,x0,y0,c,maxW,lights){
+  const L=layout(Math.floor(maxW/c),txt),pd=parDefault();
+  if(lights)LB=[[],[]];
+  for(const it of L.items){
+    if(PAR.facet>0)paintFacet(ctx,it.st,x0+it.pen*c,y0+it.line*H*c,it.off,c,lights);
+    else if(pd)paintGlyph(ctx,it.st,x0+it.x*c,y0+it.line*H*c,c,false);
+    else paintParam(ctx,it.st,x0+it.pen*c,y0+it.line*H*c,it.off,c,lights);
+  }
+  if(lights)flushLights(ctx,c);LB=null;
+  return L.lines;
+}
+/* poster specimen: an A-proportioned sheet with the family name, the full character set,
+   the specimen text and a caption that says how it was grown */
+function posterCanvas(){
+  const PW=2480,PH=3508,m=170,lights=cellStyle==='Lights',cv=document.createElement('canvas');cv.width=PW;cv.height=PH;
+  const ctx=cv.getContext('2d'),dark=lights;
+  if(dark)paintNight(ctx,PW,PH);else{ctx.fillStyle='#f6f3ec';ctx.fillRect(0,0,PW,PH);}
+  const ink=dark?'#f3efe6':'#141414',sub=dark?'rgba(243,239,230,.62)':'rgba(20,20,20,.6)';
+  const fam=familyName(),inner=PW-2*m;
+  let y=m;
+  ctx.fillStyle=sub;ctx.font='600 34px system-ui,sans-serif';ctx.textBaseline='top';
+  ctx.fillText('AUTOMATA TYPE LAB  ·  SPECIMEN',m,y);y+=90;
+  /* the name, as big as fits on two lines */
+  const name=fam.replace(/[^A-Za-z0-9 ]/g,'')||'Grown';let c=Math.floor(inner/(W*3.2));
+  for(;c>4;c--){const n=layout(Math.floor(inner/c),name).lines;if(n<=2&&n*H*c<=0.2*PH)break;}
+  ctx.fillStyle=ink;y+=paintTextAt(ctx,name,m,y,c,inner,lights)*H*c+60;
+  ctx.fillStyle=sub;ctx.fillRect(m,y,inner,3);y+=70;
+  /* character set */
+  const sets=['ABCDEFGHIJKLM NOPQRSTUVWXYZ','abcdefghijklm nopqrstuvwxyz','0123456789 &?!'];
+  let c2=Math.max(3,Math.floor(inner/(W*15)));
+  const setH=k=>sets.reduce((a,t)=>a+layout(Math.floor(inner/k),t).lines*H*k+18,0);
+  while(c2>2&&setH(c2)>0.3*PH)c2--;
+  ctx.fillStyle=ink;
+  for(const t of sets)y+=paintTextAt(ctx,t,m,y,c2,inner,lights)*H*c2+18;
+  y+=50;ctx.fillStyle=sub;ctx.fillRect(m,y,inner,3);y+=70;
+  /* the specimen text, sized to fill what is left above the caption */
+  const txt=$('specText').value.trim()||'Grown not drawn';const room=PH-y-m-260;let c3=Math.max(3,Math.floor(inner/(W*6)));
+  for(;c3>1;c3--){if(layout(Math.floor(inner/c3),txt).lines*H*c3<=room)break;}
+  ctx.fillStyle=ink;paintTextAt(ctx,txt,m,y,c3,inner,lights);
+  /* caption */
+  const st=[$('tRead').textContent+' letters read',$('tConf').textContent+' average legibility'].filter(t=>!/^[\s–-]/.test(t));
+  const lines=[fam,'Grown by cellular automaton: '+ruleText()+', '+P.gens+' generations from '+(P.skelSource==='font'?'the '+$('seedFont').value+' skeleton':P.skelSource==='mutate'?'a mutated '+$('seedFont').value+' skeleton':'OCR-searched wild skeletons')+'.',st.join('  ·  ')+'  ·  hyphae-splice.github.io/type-lab'];
+  ctx.font='600 44px system-ui,sans-serif';ctx.fillStyle=ink;let cy=PH-m-150;ctx.fillText(lines[0],m,cy);
+  ctx.font='400 32px system-ui,sans-serif';ctx.fillStyle=sub;cy+=66;ctx.fillText(lines[1],m,cy,inner);cy+=48;ctx.fillText(lines[2],m,cy,inner);
+  return cv;
+}
+async function downloadPoster(){
+  const cv=posterCanvas(),blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  const name=familyName().replace(/[^A-Za-z0-9-]/g,'')+'-poster.png';
+  if(!DL)throw new Error('downloads are not ready yet');
+  await DL.save({filename:name,data:blob});return name;
+}
+/* share links: the current settings (no letters) packed into the address after #p= */
+async function packPreset(){
+  const json=JSON.stringify(presetOf());let bytes=new TextEncoder().encode(json),tag='j';
+  if(typeof CompressionStream==='function'){const cs=new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));bytes=new Uint8Array(await new Response(cs).arrayBuffer());tag='z';}
+  let b='';for(let i=0;i<bytes.length;i+=8192)b+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  return tag+btoa(b).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+async function unpackPreset(code){
+  const tag=code[0],b=atob(code.slice(1).replace(/-/g,'+').replace(/_/g,'/'));let bytes=Uint8Array.from(b,ch=>ch.charCodeAt(0));
+  if(tag==='z'){const ds=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));bytes=new Uint8Array(await new Response(ds).arrayBuffer());}
+  const p=JSON.parse(new TextDecoder().decode(bytes));if(!p||typeof p!=='object')throw new Error('bad link');return p;
 }
 function summary(){
   let n=0,sc=0,ok=0,held=0,w=0;
@@ -1753,7 +1821,44 @@ function buildFont(opt){
       const kern=wr();kern.u16(0);kern.u16(1);kern.u16(0);kern.u16(14+6*n);kern.u16(1);kern.u16(n);kern.u16(sr);kern.u16(e);kern.u16(6*n-sr);
       for(const [a,b,k] of pairs){kern.u16(a);kern.u16(b);kern.u16(k);}
       tables.push(['kern',kern.b]);
+      /* variable fonts also get GPOS kerning whose values follow the width axis (70% of the value at
+         width 70, 130% at width 130), through variation deltas in GDEF's item variation store */
+      if(variable&&AX.width)gposKern(pairs);
     }
+  }
+  function gposKern(pairs){
+    const F2=v=>Math.round(v*16384)&0xFFFF,na=axList.length,wi=axList.indexOf('wdth'),uniq=[...new Set(pairs.map(p=>p[2]))],inner=new Map(uniq.map((k,i)=>[k,i]));
+    /* GDEF 1.3 with an item variation store: two regions on the width axis, one delta row per kerning value */
+    const ivs=wr(),rl=4+2*na*3*2;ivs.u16(1);ivs.u32(12);ivs.u16(1);ivs.u32(12+rl);
+    ivs.u16(na);ivs.u16(2);
+    for(const [lo,pk,hi] of [[-1,-1,0],[0,1,1]])for(let x=0;x<na;x++){const on=x===wi;ivs.u16(F2(on?lo:0));ivs.u16(F2(on?pk:0));ivs.u16(F2(on?hi:0));}
+    ivs.u16(uniq.length);ivs.u16(2);ivs.u16(2);ivs.u16(0);ivs.u16(1);
+    for(const k of uniq){ivs.u16(Math.round(-0.3*k)&0xFFFF);ivs.u16(Math.round(0.3*k)&0xFFFF);}
+    const gdef=wr();gdef.u16(1);gdef.u16(3);gdef.u16(0);gdef.u16(0);gdef.u16(0);gdef.u16(0);gdef.u16(0);gdef.u32(18);gdef.bytes(ivs.b);
+    /* PairPos format 1 subtables, split so every 16-bit offset stays in range */
+    const byFirst=new Map();for(const [a,b,k] of pairs){if(!byFirst.has(a))byFirst.set(a,[]);byFirst.get(a).push([b,k]);}
+    const firsts=[...byFirst.keys()].sort((x,y)=>x-y),chunks=[];let cur=[],cnt=0;
+    for(const a of firsts){const n=byFirst.get(a).length;if(cnt+n>5000&&cur.length){chunks.push(cur);cur=[];cnt=0;}cur.push(a);cnt+=n;}
+    if(cur.length)chunks.push(cur);
+    const subs=chunks.map(fs=>{
+      const used=[...new Set(fs.flatMap(a=>byFirst.get(a).map(p=>p[1])))],devOff=new Map();
+      const head=10+2*fs.length,cov=4+2*fs.length,psSizes=fs.map(a=>2+6*byFirst.get(a).length),psTotal=psSizes.reduce((x,y)=>x+y,0);
+      let devStart=head+cov+psTotal;used.forEach((k,i)=>devOff.set(k,devStart+6*i));
+      const t=wr();t.u16(1);t.u16(head);t.u16(0x0044);t.u16(0);t.u16(fs.length);
+      let o=head+cov;for(const sz of psSizes){t.u16(o);o+=sz;}
+      t.u16(1);t.u16(fs.length);for(const a of fs)t.u16(a);
+      /* in PairPos format 1 the device offsets count from the start of each PairSet */
+      let psAt=head+cov;
+      for(let fi=0;fi<fs.length;fi++){const a=fs[fi],list=byFirst.get(a).sort((x,y)=>x[0]-y[0]);t.u16(list.length);for(const [b,k] of list){t.u16(b);t.u16(k&0xFFFF);t.u16(devOff.get(k)-psAt);}psAt+=psSizes[fi];}
+      for(const k of used){t.u16(0);t.u16(inner.get(k));t.u16(0x8000);}
+      if(devStart+6*used.length>65535)throw new Error('too many kerning pairs for one GPOS subtable');
+      return t.b;});
+    const look=wr(),lhead=6+2*subs.length;look.u16(2);look.u16(0);look.u16(subs.length);let lo=lhead;for(const sb of subs){look.u16(lo);lo+=sb.length;}for(const sb of subs)look.bytes(sb);
+    const g=wr(),sl=20,fl=14;g.u16(1);g.u16(0);g.u16(10);g.u16(10+sl);g.u16(10+sl+fl);
+    g.u16(1);g.bytes([68,70,76,84]);g.u16(8);g.u16(4);g.u16(0);g.u16(0);g.u16(0xFFFF);g.u16(1);g.u16(0);
+    g.u16(1);g.bytes([107,101,114,110]);g.u16(8);g.u16(0);g.u16(1);g.u16(0);
+    g.u16(1);g.u16(4);g.bytes(look.b);
+    tables.push(['GDEF',gdef.b],['GPOS',g.b]);
   }
   /* colour layers */
   if(colour&&layers.length){
@@ -1826,7 +1931,7 @@ function buildFont(opt){
 
 /* ================= controls ================= */
 const B=new Array(9).fill(false),S=new Array(9).fill(false);
-let fontChoice='System sans',seedTypeChoice='Centreline',modelChoice='lenia',gridPrev=64,combineChoice='Average',formatChoice='Static',rdChoice='Swollen';
+let fontChoice='System sans',seedTypeChoice='Centreline',modelChoice='life',gridPrev=64,combineChoice='Average',formatChoice='Static',rdChoice='Swollen';
 function chipRow(host,names,get,set,labels,noRegen){
   const btns=names.map((nm,i)=>{const b=document.createElement('button');b.type='button';b.textContent=labels?labels[i]:nm;b.addEventListener('click',()=>{set(nm);sync();if(!noRegen)schedule();});host.append(b);return b;});
   const sync=()=>btns.forEach((b,i)=>b.setAttribute('aria-pressed',String(get()===names[i])));
@@ -1841,7 +1946,7 @@ function currentPreset(){
   return '';
 }
 function applyPreset(nm){const p=LIFE_PRESETS[nm];for(let n=0;n<9;n++){B[n]=p[0].includes(n);S[n]=p[1].includes(n);}}
-applyPreset('Maze');
+applyPreset('Coral');
 const syncB=ruleRow($('ruleB'),B),syncS=ruleRow($('ruleS'),S);
 const syncPre=chipRow($('presets'),Object.keys(LIFE_PRESETS),()=>currentPreset(),nm=>{applyPreset(nm);syncB();syncS();});
 function syncRules(){syncB();syncS();syncPre();}
@@ -2037,12 +2142,22 @@ function copy(text,what){
   try{navigator.clipboard.writeText(text).then(()=>say('copyMsg',what+' copied to the clipboard.'),()=>say('copyMsg',no));}catch(e){say('copyMsg',no);}
 }
 $('copySvg').addEventListener('click',()=>copy(specimenSvg(),'Specimen SVG'));
+$('dlPoster').addEventListener('click',async()=>{const b=$('dlPoster');b.disabled=true;b.textContent='Drawing poster…';
+  try{const n=await downloadPoster();b.textContent='Saved '+n;}catch(e){b.textContent='Poster failed: '+e.message;}
+  setTimeout(()=>{b.disabled=false;b.textContent='Download poster (PNG)';},2500);});
 $('copyJson').addEventListener('click',()=>copy(glyphJson(),'Glyph bitmaps'));
 let DL=null,dlTries=0;
+/* An ordinary browser download, for the page on its own (GitHub Pages, a local server). Inside Claude the page
+   runs in a frame where this is blocked, so Claude's download feature is used there instead. */
+const browserDL={save:({filename,data})=>new Promise(res=>{
+  const blob=data instanceof Blob?data:new Blob([data]),u=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=u;a.download=filename;a.rel='noopener';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);res({status:'saved'});})};
+let inFrame=true;try{inFrame=window.top!==window;}catch(e){inFrame=true;}
 (function findDownloads(){
-  if(window.claude&&typeof window.claude.use==='function'){window.claude.use('downloads').then(d=>{if(d){DL=d;transport();}else say('exportMsg','Downloads are not available in this view.');},()=>{});}
+  if(!inFrame){DL=browserDL;return;}
+  if(window.claude&&typeof window.claude.use==='function'){window.claude.use('downloads').then(d=>{DL=d||browserDL;transport();},()=>{DL=browserDL;transport();});}
   else if(dlTries++<20)setTimeout(findDownloads,250);
-  else say('exportMsg','Downloads are not available in this view.');
+  else{DL=browserDL;transport();}
 })();
 $('dlFont').addEventListener('click',()=>{
   if(!DL)return;
@@ -2276,6 +2391,11 @@ async function autosave(){
 document.addEventListener('input',scheduleSave);document.addEventListener('change',scheduleSave);
 async function boot(){
   DEFAULTS=captureSettings();loadPresets();
+  /* a share link (#p=…) wins over the saved session */
+  const sh=/#p=([A-Za-z0-9_-]+)/.exec(location.hash||'');
+  if(sh){try{const p=await unpackPreset(sh[1]);applyPresetSettings(p);saveReady=true;
+      showProjMsg('Opened the shared settings from this link instead of your saved session.',true);return;}
+    catch(e){showProjMsg('That share link could not be read, so your usual start is shown.',true);}}
   let raw=null;try{raw=localStorage.getItem(SAVE_KEY);}catch(e){}
   if(raw&&typeof DecompressionStream!=='undefined'){
     try{const d=JSON.parse(await gunz(raw));const had=await loadProject(d);saveReady=true;
@@ -2320,7 +2440,8 @@ $('redoBtn').addEventListener('click',()=>{if(!REDO.length)return;const cur=snap
 
 /* ================= presets ================= */
 const BUILTIN_PRESETS={
-  'Lenia stipple':{},
+  'Coral crust':{},
+  'Lenia stipple':{chips:{modelChoice:'lenia'}},
   'Marquee bulbs':{chips:{modelChoice:'bulbs',cellStyle:'Lights'},v:{gens:5,band:3.5,pRound:100,axRound:true}},
   'Chiselled facets':{chips:{modelChoice:'rd',cellStyle:'Solid'},v:{rF:78,rK:61,band:14,gens:24,seedFont:'Bookman',pFacet:60}},
   'Coral maze':{chips:{modelChoice:'life'},B:[0,0,0,1,0,0,0,0,0],S:[0,0,0,0,1,1,1,1,1],v:{gens:12,band:6}},
@@ -2363,6 +2484,12 @@ const savePreset=()=>{
 };
 $('presetOk').addEventListener('click',savePreset);
 $('presetName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();savePreset();}if(e.key==='Escape'){e.stopPropagation();$('presetNameRow').hidden=true;}});
+$('presetShare').addEventListener('click',async()=>{
+  try{const code=await packPreset(),url=location.href.split('#')[0]+'#p='+code;
+    try{history.replaceState(null,'','#p='+code);}catch(e){}
+    copy(url,'Share link');showProjMsg('Copied a link that opens these settings ('+url.length+' characters). It carries the settings, not the grown letters; anyone opening it grows the same recipe.');}
+  catch(e){showProjMsg('Could not make a link: '+e.message);}
+});
 $('presetDel').addEventListener('click',()=>{const v=$('presetSel').value;if(!v.startsWith('u:'))return;delete USER_PRESETS[v.slice(2)];storePresets();$('presetSel').value='';fillPresets();showProjMsg('Deleted the preset “'+v.slice(2)+'”.');});
 
 /* ================= font size estimate ================= */
@@ -2496,7 +2623,18 @@ function wildStyle(){return {mode:$('skelSource').value,cands:+$('wCands').value
 /* the raster the skeleton is thinned from: a chosen wild skeleton, or the font letter */
 function skelRaster(ci,fam){
   const ch=GLYPHS[ci],w=wildOn()&&WILD.chosen[ch];
-  return w?renderSkel(w.sk,w.style):raster(ci,fam,'400',P.prop);
+  if(w)return renderSkel(w.sk,w.style);
+  /* an accented letter on a wild base: the base letter's skeleton (without its dot) plus the font's accent */
+  const rb=RB[ci];
+  if(wildOn()&&rb&&ci>=NC&&WILD.chosen[CHARS[rb.t]]){
+    const bw=WILD.chosen[CHARS[rb.t]],baseG=renderSkel(bw.sk,bw.style),font=raster(ci,fam,'400',P.prop),out=new Uint8Array(N);
+    const line=rb.cut==='below'?BASE:(rb.lower?XROW-1:CAPROW-1);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;
+      if(rb.cut==='below'){if(y<=line?baseG[i]:font[i])out[i]=1;}
+      else if(y>=line?baseG[i]:font[i])out[i]=1;}
+    return out;
+  }
+  return raster(ci,fam,'400',P.prop);
 }
 /* -------- drawing a skeleton -------- */
 function chaikin(pts,n){let p=pts;for(let k=0;k<n;k++){if(p.length<3)break;const q=[p[0]];
@@ -2577,24 +2715,25 @@ function wildRead(g,t,style){
 }
 function novelty(g,ref){let a=0,b=0,both=0;for(let i=0;i<N;i++){if(g[i])a++;if(ref[i])b++;if(g[i]&&ref[i])both++;}return a&&b?1-both/Math.sqrt(a*b):1;}
 /* -------- the search for one letter -------- */
-async function searchLetter(ci,style,id,onProgress){
-  const ch=GLYPHS[ci],t=CHARS.indexOf(ch);if(t<0)return [];
-  const bx=letterBox(ch),R=rng(P.seed*7841+ci*331+(WILD.salt|0)*92821+1),gauss=()=>Math.sqrt(-2*Math.log(R()+1e-9))*Math.cos(6.2832*R());
+/* -------- the search, as closures shared by the page and the workers --------
+   A job is plain data (target, style, letter box, seed, the font skeleton for mutation, starting skeletons),
+   so the same code runs inline or in a Web Worker. */
+function makeSearch(job,salt){
+  const style=job.style,bx=job.box,R=rng(job.seedNum+(salt|0)*7919),gauss=()=>Math.sqrt(-2*Math.log(R()+1e-9))*Math.cos(6.2832*R());
   const g=new Uint8Array(N),clampP=p=>[Math.max(bx.x0,Math.min(bx.x1,p[0])),Math.max(bx.y0-0.04,Math.min(bx.y1+0.02,p[1]))];
   const rp=()=>[bx.x0+R()*(bx.x1-bx.x0),bx.y0+R()*(bx.y1-bx.y0)];
-  let base=null,baseG=null;
-  if(style.mode==='mutate'){const sk=thin(raster(ci,seedFam(),'400',P.prop));base=skelGraph(sk);baseG=renderSkel(base,style);}
+  const base=job.base,baseG=base?renderSkel(base,style):null;
   const fresh=()=>style.mode==='mutate'?cloneSkel(base):{nodes:[],paths:Array.from({length:Math.min(style.strokes,2+Math.floor(R()*2))},()=>({q:[rp(),rp(),rp()]}))};
-  const fit=sk=>{renderSkel(sk,style,g);const r=wildRead(g,t,style);
+  const fit=sk=>{renderSkel(sk,style,g);const r=wildRead(g,job.t,style);
     /* before the letter reads, the probability of the target letter gives the search a slope to climb */
     let f=r.ok?1+Math.min(r.s,style.mode==='mutate'?0.6:1):0.5*r.s+0.5*r.lp;f-=r.pen;
     if(style.mode==='mutate')f+=1.6*style.mutate*novelty(g,baseG);
     else if(r.ok)f-=0.015*sk.paths.length;
     return {f,s:r.s,ok:r.ok};};
-  const sigma=style.mode==='mutate'?0.02+0.07*style.mutate:0.06;
+  const sigma=(style.mode==='mutate'?0.02+0.07*style.mutate:0.06)*(job.breed?0.55:1);
   const mutate=sk=>{const c=cloneSkel(sk),m=R();
-    if(style.mode==='mutate'){
-      if(m<0.45&&c.nodes.length){const i=Math.floor(R()*c.nodes.length),o=base.nodes[i];let q=clampP([c.nodes[i][0]+gauss()*sigma,c.nodes[i][1]+gauss()*sigma]);
+    if(style.mode==='mutate'&&c.nodes.length){
+      if(m<0.45){const i=Math.floor(R()*c.nodes.length),o=base&&base.nodes[i];let q=clampP([c.nodes[i][0]+gauss()*sigma,c.nodes[i][1]+gauss()*sigma]);
         /* joints stay within reach of where the font put them, so the letter keeps its structure */
         if(o){const lim=0.04+0.22*style.mutate,dx=q[0]-o[0],dy=q[1]-o[1],d=Math.hypot(dx,dy);if(d>lim)q=[o[0]+dx*lim/d,o[1]+dy*lim/d];}
         c.nodes[i]=q;}
@@ -2602,45 +2741,120 @@ async function searchLetter(ci,style,id,onProgress){
         if(pa.mid.length&&R()<0.6){const i=Math.floor(R()*pa.mid.length);pa.mid[i]=clampP([pa.mid[i][0]+gauss()*sigma,pa.mid[i][1]+gauss()*sigma]);}
         else{const A=c.nodes[pa.a],Bp=c.nodes[pa.b],k=Math.floor(R()*(pa.mid.length+1)),P0=k===0?A:pa.mid[k-1],P1=k===pa.mid.length?Bp:pa.mid[k];
           if(pa.mid.length<6)pa.mid.splice(k,0,clampP([(P0[0]+P1[0])/2+gauss()*sigma,(P0[1]+P1[1])/2+gauss()*sigma]));}}
-      else if(c.paths.length>1&&R()<0.3){/* drop a short stroke */let bi=0,bl=1e9;c.paths.forEach((pa,i)=>{const A=c.nodes[pa.a],Bp=c.nodes[pa.b],l=Math.hypot(A[0]-Bp[0],A[1]-Bp[1]);if(l<bl){bl=l;bi=i;}});if(bl<0.25)c.paths.splice(bi,1);}
+      else if(c.paths.length>1&&R()<0.3){let bi=0,bl=1e9;c.paths.forEach((pa,i)=>{const A=c.nodes[pa.a],Bp=c.nodes[pa.b],l=Math.hypot(A[0]-Bp[0],A[1]-Bp[1]);if(l<bl){bl=l;bi=i;}});if(bl<0.25)c.paths.splice(bi,1);}
     }else{
-      if(m<0.68){const pa=c.paths[Math.floor(R()*c.paths.length)],k=Math.floor(R()*3);pa.q[k]=clampP([pa.q[k][0]+gauss()*sigma,pa.q[k][1]+gauss()*sigma]);
+      const qs=c.paths.filter(pa=>pa.q);if(!qs.length){c.paths.push({q:[rp(),rp(),rp()]});return c;}
+      if(m<0.68){const pa=qs[Math.floor(R()*qs.length)],k=Math.floor(R()*3);pa.q[k]=clampP([pa.q[k][0]+gauss()*sigma,pa.q[k][1]+gauss()*sigma]);
         if(style.curve<0.99){const A=pa.q[0],C=pa.q[2],mx=(A[0]+C[0])/2,my=(A[1]+C[1])/2,lim=0.05+0.95*style.curve;pa.q[1]=[mx+(pa.q[1][0]-mx)*lim,my+(pa.q[1][1]-my)*lim];}}
       else if(m<0.82&&c.paths.length<style.strokes)c.paths.push({q:[rp(),rp(),rp()]});
       else if(m<0.92&&c.paths.length>1)c.paths.splice(Math.floor(R()*c.paths.length),1);
-      else{const pa=c.paths[Math.floor(R()*c.paths.length)],d=[gauss()*0.04,gauss()*0.04];pa.q=pa.q.map(p=>clampP([p[0]+d[0],p[1]+d[1]]));}
+      else{const pa=qs[Math.floor(R()*qs.length)],d=[gauss()*0.04,gauss()*0.04];pa.q=pa.q.map(p=>clampP([p[0]+d[0],p[1]+d[1]]));}
     }
     return c;};
-  const runs=[],nRuns=style.cands+1,steps=Math.round(style.effort*1.4);let t0=performance.now();
+  return {R,fresh,fit,mutate,baseG};
+}
+/* several annealed hill-climbing runs; some start from related letters or from a candidate being bred */
+async function searchCore(job,tick){
+  const S=makeSearch(job,0),style=job.style,starts=job.starts||[];
+  const runs=[],nRuns=style.cands+1,steps=Math.round(style.effort*1.4);let k=0;
   for(let run=0;run<nRuns;run++){
-    let cur=fresh(),cs=fit(cur),bestK=cur,bestS=cs;
+    const fromStart=starts.length&&(job.breed||run<Math.ceil(nRuns/2));
+    let cur=fromStart?S.mutate(cloneSkel(starts[run%starts.length])):S.fresh(),cs=S.fit(cur),bestK=cur,bestS=cs;
     for(let it=0;it<steps;it++){
       /* annealing: early on, slightly worse shapes are accepted so a run can leave a dead end */
-      const c=mutate(cur),r=fit(c),temp=0.04*(1-it/steps);if(r.f>=cs.f-temp*R()){cur=c;cs=r;if(r.f>bestS.f){bestK=c;bestS=r;}}
-      if(performance.now()-t0>14){await yieldUI();if(id!==WILD.job)return null;t0=performance.now();}
+      const c=S.mutate(cur),r=S.fit(c),temp=0.04*(1-it/steps);if(r.f>=cs.f-temp*S.R()){cur=c;cs=r;if(r.f>bestS.f){bestK=c;bestS=r;}}
+      if(++k%48===0&&await tick(null)===false)return null;
     }
     runs.push({sk:bestK,score:bestS});
-    if(onProgress)onProgress((run+1)/nRuns);
+    if(await tick((run+1)/nRuns)===false)return null;
   }
   runs.sort((a,b)=>b.score.f-a.score.f);
-  /* keep distinct candidates */
   const keep=[],gs=[];
   for(const r of runs){if(keep.length>=style.cands)break;const gg=renderSkel(r.sk,style);
     if(gs.some(o=>novelty(gg,o)<0.12))continue;keep.push(r);gs.push(gg);}
-  for(const [i,r] of keep.entries())r.g=gs[i];
-  /* polish with the real OCR engines when they are loaded: a short search scored by Tesseract and PaddleOCR
-     (the custom reader only approximates them), on the two best candidates */
+  keep.forEach((r,i)=>{r.g=gs[i];});
+  return keep;
+}
+/* related letters: later letters start some runs from a chosen relative, mirrored or flipped into their own box */
+const RELATED=[['d','b','mx'],['b','d','mx'],['q','p','mx'],['p','q','mx'],['p','b','fy'],['q','d','fy'],['b','p','fy'],['d','q','fy'],['q','b','r'],['d','p','r'],
+  ['u','n','r'],['n','u','r'],['W','M','fy'],['M','W','fy'],['9','6','r'],['6','9','r'],['Q','O','id'],['G','C','id'],['F','E','id'],['E','F','id'],['m','n','id'],['h','n','id'],
+  ['R','P','id'],['P','R','id'],['B','P','id'],['V','A','fy'],['A','V','fy'],['l','I','id'],['j','i','id'],['i','j','id'],['c','o','id'],['e','c','id'],['a','o','id'],
+  ['g','q','id'],['y','v','id'],['w','v','id'],['U','n','fy'],['o','O','id'],['O','o','id'],['C','c','id'],['c','C','id'],['S','s','id'],['s','S','id'],['V','v','id'],['v','V','id'],
+  ['W','w','id'],['w','W','id'],['X','x','id'],['x','X','id'],['Z','z','id'],['z','Z','id'],['K','k','id'],['P','p','id']];
+const WILD_ROOTS='bnovOCEPMA6Ii';
+function relatedStarts(ch,box){
+  const out=[];
+  for(const [tg,src,tf] of RELATED){if(tg!==ch)continue;
+    const c=WILD.chosen[src],cd=WILD.cands[src],sk=c&&c.mode==='wild'?c.sk:cd&&cd.style.mode==='wild'&&cd.list[cd.sel>0?cd.sel:0]?cd.list[cd.sel>0?cd.sel:0].sk:null;
+    if(!sk||!sk.paths.every(pa=>pa.q))continue;
+    const sb=letterBox(src),map=p=>{let u=(p[0]-sb.x0)/(sb.x1-sb.x0),v=(p[1]-sb.y0)/(sb.y1-sb.y0);
+      if(tf==='mx'||tf==='r')u=1-u;if(tf==='fy'||tf==='r')v=1-v;return [box.x0+u*(box.x1-box.x0),box.y0+v*(box.y1-box.y0)];};
+    out.push({nodes:[],paths:sk.paths.map(pa=>({q:pa.q.map(map)}))});
+  }
+  return out;
+}
+function prepSearch(ci,style,breedFrom){
+  const ch=GLYPHS[ci],t=CHARS.indexOf(ch),box=letterBox(ch);
+  const job={ci,ch,t,style,box,seedNum:P.seed*7841+ci*331+(WILD.salt|0)*92821+1,base:null,starts:[],breed:false};
+  if(style.mode==='mutate')job.base=skelGraph(thin(raster(ci,seedFam(),'400',P.prop)));
+  if(breedFrom){job.starts=[breedFrom];job.breed=true;}
+  else if(style.mode==='wild')job.starts=relatedStarts(ch,box);
+  return job;
+}
+/* polish with the real OCR engines when they are loaded: a short search scored by Tesseract and PaddleOCR
+   (the custom reader only approximates them), on the two best candidates */
+async function polishCands(job,keep,id){
   const engines=[[TESS,readTess],[PADDLE,readPaddle]].filter(e=>e[0].state==='ready');
-  if(engines.length){
-    const ocrFit=async sk=>{const gg=renderSkel(sk,style);let f=0;for(const [,rd] of engines){const r=await rd(gg,t);f+=r.correct?1+r.margin:r.margin*0.5;}
-      const c=fit(sk);return {f:f+0.3*c.f,g:gg};};
-    for(const r of keep.slice(0,2)){
-      let cur=r.sk,cs=await ocrFit(cur);if(id!==WILD.job)return null;
-      for(let it=0;it<40;it++){const c=mutate(cur),q=await ocrFit(c);if(id!==WILD.job)return null;if(q.f>=cs.f){cur=c;cs=q;}}
-      r.sk=cur;r.g=cs.g;r.polished=true;
-    }
+  if(!engines.length)return keep;
+  const S=makeSearch(job,13);
+  const ocrFit=async sk=>{const gg=renderSkel(sk,job.style);let f=0;for(const [,rd] of engines){const r=await rd(gg,job.t);f+=r.correct?1+r.margin:r.margin*0.5;}
+    return {f:f+0.3*S.fit(sk).f,g:gg};};
+  for(const r of keep.slice(0,2)){
+    let cur=r.sk,cs=await ocrFit(cur);if(id!==WILD.job)return null;
+    for(let it=0;it<40;it++){const c=S.mutate(cur),q=await ocrFit(c);if(id!==WILD.job)return null;if(q.f>=cs.f){cur=c;cs=q;}}
+    r.sk=cur;r.g=cs.g;r.polished=true;
   }
   return keep;
+}
+/* -------- Web Workers: the search in parallel, off the page's main thread -------- */
+const WORKER_FNS=[rng,chaikin,skelPolylines,renderSkel,cloneSkel,novelty,features,tplProbs,grouped,crConv,crPool,crDense,crRun,wildRead,makeSearch,searchCore];
+const POOL={workers:[],ok:null,W:0,tKey:''};
+function workerSource(){
+  return ['"use strict";let W=64,H=80,N=W*H,BASE=60,PF=4;const NC=62,GARB=62,FW=16,FH=20,FN=320,TAU=0.025;',
+    'const GROUP=new Int32Array('+JSON.stringify(Array.from(GROUP))+');',
+    'const pooled=new Float32Array(FN),tmpF=new Float32Array(FN),RAW=new Float32Array(FN),fbuf=new Float32Array(FN),tScores=new Float32Array(NC),tP=new Float32Array(NC),gsum=new Float32Array(63);',
+    'const crIn=new Float32Array(1280),crA=new Float32Array(8*1280),crB=new Float32Array(8*320),crC=new Float32Array(16*320),crD=new Float32Array(16*80),crE=new Float32Array(32*80),crF=new Float32Array(32*20),crH=new Float32Array(96),crP=new Float32Array(63),crS=new Float32Array(62),crPad=new Float32Array(16*22*18),crAcc=new Float32Array(1280);',
+    'let T=null,tClass=null,nT=0,CR=null;function nnProbs(){return crP;}',
+    ...WORKER_FNS.map(f=>f.toString()),
+    'onmessage=async e=>{const m=e.data;if(m.init){CR=m.CR;T=m.T;tClass=m.tClass;nT=m.nT;return;}',
+    'W=m.W;H=m.H;N=W*H;BASE=m.BASE;PF=W/16;',
+    'try{const res=await searchCore(m.job,async f=>{if(f!=null)postMessage({id:m.id,progress:f});return true;});postMessage({id:m.id,result:res.map(r=>({sk:r.sk,score:r.score,g:r.g}))});}',
+    'catch(err){postMessage({id:m.id,error:String(err&&err.message||err)});}};'].join('\n');
+}
+function ensurePool(){
+  if(POOL.ok===false||typeof Worker==='undefined'||!CR)return false;
+  const n=Math.max(1,Math.min(4,(navigator.hardwareConcurrency||2)-1));
+  if(!POOL.workers.length){
+    try{const url=URL.createObjectURL(new Blob([workerSource()],{type:'text/javascript'}));
+      for(let i=0;i<n;i++){const w=new Worker(url);w.onerror=()=>{POOL.ok=false;};POOL.workers.push(w);}
+      POOL.ok=true;}catch(e){POOL.ok=false;POOL.workers=[];return false;}
+  }
+  const key=W+'|'+tKey;
+  if(POOL.key!==key){POOL.key=key;for(const w of POOL.workers)w.postMessage({init:true,CR,T,tClass,nT});}
+  return true;
+}
+function stopPool(){for(const w of POOL.workers)w.terminate();POOL.workers=[];POOL.key='';}
+let poolMsg=0;
+function runOnWorker(w,job,onProgress){
+  return new Promise((resolve,reject)=>{const id=++poolMsg,timer=setTimeout(()=>{w.removeEventListener('message',h);reject(new Error('timed out'));},300000);
+    const h=e=>{const m=e.data;if(m.id!==id)return;if(m.progress!=null){if(onProgress)onProgress(m.progress);return;}
+      clearTimeout(timer);w.removeEventListener('message',h);if(m.error)reject(new Error(m.error));else resolve(m.result);};
+    w.addEventListener('message',h);w.postMessage({id,job,W,H,BASE});});
+}
+/* one letter, inline on the page (when workers are unavailable) */
+async function searchInline(job,id,onProgress){
+  let t0=performance.now();
+  return searchCore(job,async f=>{if(f!=null&&onProgress)onProgress(f);if(performance.now()-t0>14){await yieldUI();t0=performance.now();}return id===WILD.job;});
 }
 /* every reader that is on votes on a candidate */
 async function verifyCandidate(c,ci,style){
@@ -2661,26 +2875,46 @@ function thumb(g,cv,ink){
   x.putImageData(im,0,0);return cv;
 }
 /* -------- searching a set of letters, one at a time, with progress -------- */
-async function runWildSearch(letters){
+async function runWildSearch(letters,breed){
   const style=wildStyle();if(style.mode==='font')return;
   const id=++WILD.job;WILD.busy=true;loadingHidden=false;$('loadStop').hidden=false;
   if(!T)buildTemplates();
   const foot=$('loadFoot');foot.textContent='';
-  const list=letters||GLYPHS.split('').filter(ch=>CHARS.includes(ch)&&inScope(ch,$('scope').value));
-  const t0=performance.now();
-  for(let n=0;n<list.length;n++){
-    const ch=list[n],ci=GLYPHS.indexOf(ch);
-    const eta=n?Math.round((performance.now()-t0)/n*(list.length-n)/1000):null;
-    showLoading((style.mode==='mutate'?'Mutating skeletons':'Searching for wild skeletons')+': '+ch,'letter '+(n+1)+' of '+list.length+(eta!=null?' · about '+(eta>90?Math.round(eta/60)+' min':eta+' s')+' left':''),n/list.length);
-    const cands=await searchLetter(ci,style,id,f=>{$('loadBar').value=(n+f)/list.length;});
-    if(cands===null||id!==WILD.job){WILD.busy=false;return;}
-    for(const c of cands)await verifyCandidate(c,ci,style);
+  let list=letters||GLYPHS.split('').filter(ch=>CHARS.includes(ch)&&inScope(ch,$('scope').value));
+  /* letters that others are related to go first, so their relatives can start from them */
+  list=list.slice().sort((a,b)=>(WILD_ROOTS.includes(b)?1:0)-(WILD_ROOTS.includes(a)?1:0));
+  const t0=performance.now(),queue=list.slice(),prog=new Map();let done=0;
+  const useWorkers=ensurePool();
+  const status=()=>{const frac=(done+[...prog.values()].reduce((a,b)=>a+b,0))/list.length;
+    const eta=done?Math.round((performance.now()-t0)/done*(list.length-done)/1000):null;
+    showLoading((style.mode==='mutate'?'Mutating skeletons':'Searching for wild skeletons')+(prog.size?': '+[...prog.keys()].join(' '):''),
+      done+' of '+list.length+' letters'+(useWorkers?' · '+POOL.workers.length+(POOL.workers.length===1?' worker':' workers'):'')+(eta!=null?' · about '+(eta>90?Math.round(eta/60)+' min':eta+' s')+' left':''),frac);};
+  const finish=async(ch,job,cands)=>{
+    cands=await polishCands(job,cands,id);if(!cands||id!==WILD.job)return false;
+    for(const c of cands)await verifyCandidate(c,job.ci,style);
+    if(breed&&WILD.cands[ch]){const parent=WILD.cands[ch].list.find(c=>c.sk===breed);if(parent)cands.push(parent);}
     cands.sort((a,b)=>(b.agree-a.agree)||(b.score.f-a.score.f));
     WILD.cands[ch]={style,list:cands};
     if(cands[0]){const cv=thumb(cands[0].g,document.createElement('canvas'));cv.title=ch;foot.append(cv);}
-  }
+    return true;};
+  const worker=async w=>{
+    while(queue.length&&id===WILD.job){
+      const ch=queue.shift(),ci=GLYPHS.indexOf(ch),job=prepSearch(ci,style,breed);prog.set(ch,0);status();
+      let cands;
+      try{cands=w?await runOnWorker(w,job,f=>{prog.set(ch,f);status();}):await searchInline(job,id,f=>{prog.set(ch,f);status();});}
+      catch(e){cands=await searchInline(job,id,f=>{prog.set(ch,f);status();});}
+      if(!cands||id!==WILD.job)return;
+      prog.delete(ch);
+      if(!await finish(ch,job,cands))return;
+      done++;status();
+    }
+  };
+  status();
+  await Promise.all(useWorkers?POOL.workers.map(w=>worker(w)):[worker(null)]);
+  if(id!==WILD.job)return;
   WILD.busy=false;$('loadStop').hidden=true;hideLoading();$('loadFoot').textContent='';
-  $('wildMsg').textContent='Found skeletons for '+list.length+(list.length===1?' letter':' letters')+'. Choose the ones you like, then grow.';
+  const secs=Math.round((performance.now()-t0)/1000);
+  $('wildMsg').textContent='Found skeletons for '+list.length+(list.length===1?' letter':' letters')+' in '+secs+' s. Choose the ones you like, then grow.';
   openPicker(letters&&letters.length===1?letters:null);
 }
 /* -------- the picker -------- */
@@ -2698,8 +2932,12 @@ function openPicker(only){
       if(g)b.append(thumb(g,document.createElement('canvas')));else{const s=document.createElement('span');s.className='pickfont';s.textContent=ch;b.append(s);}
       const cap=document.createElement('small');cap.textContent=label;b.append(cap);
       if(votes)b.title=votes.map(v=>v[0]+(v[1]?' reads it':' does not read it')).join(' · ');
-      b.addEventListener('click',()=>{WILD.cands[ch].sel=i;for(const o of opts.children)o.setAttribute('aria-pressed',String(o===b));});
-      opts.append(b);};
+      b.addEventListener('click',()=>{WILD.cands[ch].sel=i;for(const o of opts.children)o.querySelector('.pickopt')&&o.querySelector('.pickopt').setAttribute('aria-pressed',String(o.querySelector('.pickopt')===b));});
+      const cell=document.createElement('div');cell.className='pickcell';cell.append(b);
+      if(g&&i>=0){const more=document.createElement('button');more.type='button';more.className='pickmore';more.textContent='More like this';
+        more.title='Breed new candidates from this one';
+        more.addEventListener('click',async()=>{WILD.salt=(WILD.salt|0)+1;closePicker();await runWildSearch([ch],list[i].sk);});cell.append(more);}
+      opts.append(cell);};
     list.forEach((c,i)=>mk(i,c.agree+' of '+c.votes.length+' readers',c.g,c.votes));
     mk(-1,'font skeleton',null,null);
     const again=document.createElement('button');again.type='button';again.className='pickagain';again.textContent='Search again';
@@ -2735,10 +2973,38 @@ $('wildReset').addEventListener('click',()=>{WILD.chosen={};WILD.cands={};$('ske
 $('pickUse').addEventListener('click',usePicked);
 $('pickClose').addEventListener('click',closePicker);
 $('picker').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closePicker();}});
-$('loadStop').addEventListener('click',()=>{WILD.job++;WILD.busy=false;$('loadStop').hidden=true;hideLoading();if(Object.keys(WILD.cands).length)openPicker();});
+$('loadStop').addEventListener('click',()=>{WILD.job++;stopPool();WILD.busy=false;$('loadStop').hidden=true;hideLoading();if(Object.keys(WILD.cands).length)openPicker();});
 $('inspWild').addEventListener('click',()=>{if(!INSP)return;const ch=GLYPHS[INSP.ci];if(!CHARS.includes(ch))return;closeInspector();WILD.salt=(WILD.salt|0)+1;runWildSearch([ch]);});
 
-window.AutomataType={loadUpload:async(buf,name)=>{const fam='ATL Upload '+(++uploadN),ff=new FontFace(fam,buf);await ff.load();document.fonts.add(ff);useUploadedFont(fam,name);},openInspector,setPar:p=>{for(const [k,v] of Object.entries(p))$(k).value=v;parChanged();},buildFont,state:()=>({G,ALT,altReady,finished,P,W,H,LOOSE,UNDO,REDO}),projectData,loadProject,buildFamily,ensureTess,readTess:(g,ci)=>readTess(g,ci),tessState:()=>({state:TESS.state,source:TESS.source,workers:TESS.slots.length}),legibility:(g,ci)=>legibility(g,ci,false),pairCheck,pairs:()=>PAIRK,rescueSkipped:()=>RESCUE_SKIPPED,wild:WILD,runWildSearch,usePicked,ensurePaddle,readPaddle:(g,ci)=>readPaddle(g,ci),paddleState:()=>({state:PADDLE.state,source:PADDLE.source}),customReader:g=>{if(!CR)return null;crRun(g);return {probs:Array.from(crP),score:Array.from(crS)};},
+
+/* ================= loading screen =================
+   Shown while the first alphabet grows: the first letter grows in the little dish, the bar counts finished
+   letters, and it fades out when growth finishes (or on "Start now"). */
+let splashOn=true;const splashT0=performance.now();
+function splashTick(){
+  if(!splashOn)return;
+  const done=G.filter(s=>s&&s.done).length,total=Math.max(1,NG);
+  $('splashBar').value=finished?1:done/total;
+  $('splashMsg').textContent=finished?'Ready.':(G.length?'Growing your alphabet: '+done+' of '+total+' letters':'Preparing skeletons…');
+  const st=G[0];
+  if(st&&st.cur){const cv=$('splashCv');if(cv.width!==W){cv.width=W;cv.height=H;}
+    const x=cv.getContext('2d'),im=x.createImageData(W,H),ink=getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()||'#17201b';
+    const c=parseInt(ink.slice(1),16),r=(c>>16)&255,g=(c>>8)&255,b=c&255;
+    for(let i=0;i<N;i++){const o=i*4;if(st.cur[i]){im.data[o]=r;im.data[o+1]=g;im.data[o+2]=b;im.data[o+3]=255;}}
+    x.putImageData(im,0,0);}
+  if(finished||performance.now()-splashT0>30000)hideSplash();
+}
+function hideSplash(){if(!splashOn)return;splashOn=false;const el=$('splash');el.classList.add('out');setTimeout(()=>{el.hidden=true;},400);}
+$('splashSkip').addEventListener('click',hideSplash);
+/* ================= colour theme: automatic, light or dark ================= */
+const THEMES=['auto','light','dark'];
+function setTheme(t){if(t==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=t;
+  $('themeBtn').textContent='Theme: '+t;$('themeBtn').setAttribute('aria-label','Colour theme: '+(t==='auto'?'automatic':t));
+  try{localStorage.setItem('atl-theme',t);}catch(e){}if(G.length){drawSpecimen();for(let ci=0;ci<NG;ci++)drawCard(ci);}}
+$('themeBtn').addEventListener('click',()=>{const cur=document.documentElement.dataset.theme||'auto';setTheme(THEMES[(THEMES.indexOf(cur)+1)%3]);});
+try{const t=localStorage.getItem('atl-theme');if(THEMES.includes(t))setTheme(t);}catch(e){}
+
+window.AutomataType={ruleText:()=>ruleText(),loadUpload:async(buf,name)=>{const fam='ATL Upload '+(++uploadN),ff=new FontFace(fam,buf);await ff.load();document.fonts.add(ff);useUploadedFont(fam,name);},openInspector,setPar:p=>{for(const [k,v] of Object.entries(p))$(k).value=v;parChanged();},buildFont,state:()=>({G,ALT,altReady,finished,P,W,H,LOOSE,UNDO,REDO}),projectData,loadProject,buildFamily,ensureTess,readTess:(g,ci)=>readTess(g,ci),tessState:()=>({state:TESS.state,source:TESS.source,workers:TESS.slots.length}),legibility:(g,ci)=>legibility(g,ci,false),pairCheck,pairs:()=>PAIRK,rescueSkipped:()=>RESCUE_SKIPPED,wild:WILD,runWildSearch,usePicked,ensurePaddle,readPaddle:(g,ci)=>readPaddle(g,ci),paddleState:()=>({state:PADDLE.state,source:PADDLE.source}),customReader:g=>{if(!CR)return null;crRun(g);return {probs:Array.from(crP),score:Array.from(crS)};},
   /* a letter's five growth stages (skeleton to fully grown) as 0/1 grids */
   frames:ci=>{const st=G[ci];if(!st)return null;const out=[];
     for(let j=0;j<=M;j++){if(st.discs){const gm=Math.round(j/M*st.gens);out.push(Array.from(rasterDiscs(st.discs.filter(d=>d.gen<=gm))));}

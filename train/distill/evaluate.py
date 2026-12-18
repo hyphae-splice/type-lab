@@ -31,10 +31,11 @@ sets = {
     'random scribbles': kv == 1,
     'fooling shapes (pixels)': kv == 2,
     'fooling shapes (strokes)': kv == 3,
+    'mined hard negatives': kv == 4,
 }
 print(f"{'':38s}" + ''.join(f'{k:>17s}' for k in R))
 for name, s in sets.items():
-    if name.startswith('fooling') or name.startswith('random'):
+    if name.startswith('fooling') or name.startswith('random') or name.startswith('mined'):
         row = [f'{(right[k][s]).mean():16.1%}' for k in R]
         print(f'{name + " — read as target":38s}' + ' '.join(row) + f'   (n={s.sum()})')
     else:
@@ -46,3 +47,5 @@ print(f'{"growth — agrees with OCR consensus":38s}' + ' '.join(f'{(top[k][s] =
 f = (kv == 2) | (kv == 3)
 print('\nfooling shapes the teachers reject (neither reads the target):', (~right['Tesseract'][f] & ~right['PaddleOCR'][f]).mean().round(3))
 print('  of those, read as the target by: original %.1f%%, custom %.1f%%' % tuple(100 * right[k][f & ~right['Tesseract'] & ~right['PaddleOCR']].mean() for k in ['original neural', 'custom']))
+m4 = (kv == 4) & ~right['Tesseract'] & ~right['PaddleOCR']
+print('mined hard negatives the teachers reject, still read as the target by custom: %.1f%% (n=%d)' % (100 * right['custom'][m4].mean(), m4.sum()))

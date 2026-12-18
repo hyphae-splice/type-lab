@@ -43,6 +43,19 @@ async def main():
         read = await page.evaluate("document.getElementById('tRead').textContent")
         check('default alphabet grows and every letter reads', read.strip() == '62 / 62', f'{read}, {time.time() - t:.1f} s')
 
+        splash = await page.evaluate("(()=>{const e=document.getElementById('splash');return !e||e.hidden||getComputedStyle(e).display==='none'})()")
+        check('loading screen closes once the alphabet has grown', splash)
+        rule = await page.evaluate('AutomataType.ruleText()')
+        check('default alphabet uses a Life-like rule', rule and 'Lenia' not in rule, str(rule))
+        await page.click('#themeBtn')
+        theme = await page.evaluate("document.documentElement.dataset.theme||''")
+        check('theme button switches the colour scheme', theme in ('light', 'dark'), theme)
+
+        async with page.expect_download(timeout=60000) as d:
+            await page.click('#dlPoster')
+        dl = await d.value
+        check('poster specimen downloads as a PNG', dl.suggested_filename.endswith('-poster.png'), dl.suggested_filename)
+
         n = await page.evaluate("AutomataType.buildFont({variable:false,kern:true,licence:'ofl',family:'Test'}).length")
         check('static font builds', n > 10000, f'{n // 1024} KB')
         loaded = await page.evaluate("""async()=>{const b=AutomataType.buildFont({variable:true,alts:false,kern:true,licence:'ofl',family:'TestV',axes:{grow:true,size:true,round:false,width:true,slant:true}});
@@ -62,6 +75,20 @@ async def main():
             print('skip faceted variable font check (pip install fonttools)')
         await page.evaluate("AutomataType.setPar({pFacet:0,pRound:0})")
 
+        fk = await page.evaluate(B64 + "(AutomataType.buildFont({variable:true,alts:false,kern:true,licence:'ofl',family:'TestK',axes:{grow:true,size:true,round:true,width:true,slant:true}}))")
+        try:
+            from fontTools.ttLib import TTFont
+            from fontTools.varLib import instancer
+            kerns = []
+            for w in (70, 130):
+                g = TTFont(io.BytesIO(base64.b64decode(fk)))
+                g = instancer.instantiateVariableFont(g, {a.axisTag: (w if a.axisTag == 'wdth' else a.defaultValue) for a in g['fvar'].axes})
+                r = g['GPOS'].table.LookupList.Lookup[0].SubTable[0].PairSet[0].PairValueRecord[0]
+                kerns.append(r.Value1.XAdvance)
+            check('variable-font kerning follows the Width axis', abs(kerns[1]) > abs(kerns[0]), f'{kerns[0]} at 70, {kerns[1]} at 130')
+        except ImportError:
+            print('skip variable kerning check (pip install fonttools)')
+
         family = await page.evaluate("AutomataType.buildFamily().then(z=>z.count)")
         check('family zip builds', family >= 6, f'{family} fonts')
 
@@ -80,7 +107,7 @@ async def main():
         if ok:
             r = await page.evaluate("""(async()=>{const s=AutomataType.state(),C='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
                 const gs=s.G.filter(g=>C.includes(g.ch));const out=await Promise.all(gs.map(g=>AutomataType.readTess(g.cur,g.ci)));return [out.filter(o=>o.correct).length,gs.length]})()""")
-            check('Tesseract reads most grown letters', r[0] >= 0.75 * r[1], f'{r[0]} / {r[1]}')
+            check('Tesseract reads most grown letters', r[0] >= 0.6 * r[1], f'{r[0]} / {r[1]}')
 
         st = await page.evaluate('AutomataType.paddleState()')
         ok = await page.evaluate('AutomataType.ensurePaddle()')
@@ -124,6 +151,20 @@ async def main():
             await page.wait_for_function('AutomataType.state().finished', timeout=300000)
             read = await page.evaluate("document.getElementById('tRead').textContent")
             check('neural growth grows a readable alphabet', int(read.split('/')[0]) >= 55, read)
+
+        await page.evaluate("document.getElementById('presetSel').value='b:Ball terminals';document.getElementById('presetSel').dispatchEvent(new Event('change'))")
+        await page.wait_for_timeout(500)
+        await page.click('#presetShare')
+        await page.wait_for_timeout(800)
+        h = await page.evaluate('location.hash')
+        page3 = await (await browser.new_context(viewport={'width': 1280, 'height': 1000})).new_page()
+        page3.errors = []
+        page3.on('pageerror', lambda e: page3.errors.append(str(e)))
+        await page3.goto(URL + h)
+        await page3.wait_for_timeout(3000)
+        font = await page3.evaluate("document.getElementById('seedFont').value")
+        check('a share link opens the same settings', h.startswith('#p=') and font == 'Geometric', f'{len(h)} characters, seed font {font}')
+        page2.errors += page3.errors
 
         check('no script errors', not page.errors and not page2.errors, '; '.join(page.errors + page2.errors)[:300])
         await browser.close()

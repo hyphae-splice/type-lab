@@ -1,17 +1,30 @@
+<div class="splash" id="splash" role="status" aria-live="polite">
+  <div class="splashcard">
+    <canvas id="splashCv" width="160" height="200" aria-hidden="true"></canvas>
+    <p class="splashtitle">Automata Type Lab</p>
+    <p class="splashmsg" id="splashMsg">Growing your alphabet…</p>
+    <progress id="splashBar" max="1" value="0"></progress>
+    <button type="button" id="splashSkip">Start now</button>
+  </div>
+</div>
 <div class="wrap">
   <header class="top">
-    <h1>Automata Type Lab</h1>
-    <p class="lede">Each letter starts as a skeleton traced from a font and grows by a cellular automaton inside a band around that skeleton. After every generation a reader checks that the letter still reads as itself; growth that makes it less legible than the floor is refused.</p>
+    <div class="brand">
+      <h1>Automata Type Lab</h1>
+      <p class="lede">Typefaces grown by cellular automata, checked by machine readers, exported as real fonts.</p>
+    </div>
+    <nav class="toplinks" aria-label="Links">
+      <a href="https://github.com/hyphae-splice/type-lab/blob/main/docs/guide.md" target="_blank" rel="noopener">Guide</a>
+      <a href="https://github.com/hyphae-splice/type-lab" target="_blank" rel="noopener">Source</a>
+      <button type="button" id="themeBtn" class="ghost" aria-label="Colour theme: automatic">Theme: auto</button>
+    </nav>
   </header>
 
   <section class="specimen" aria-label="Specimen">
     <canvas id="specCanvas" role="img" aria-label="Specimen text set in the grown typeface"></canvas>
     <div class="transport">
-      <button id="play" type="button" class="primary">Pause</button>
-      <button id="stepBtn" type="button">Step one generation</button>
-      <button id="restart" type="button">Restart growth</button>
-      <button id="undoBtn" type="button" disabled>Undo regrow</button>
-      <button id="redoBtn" type="button" disabled>Redo</button>
+      <div class="tgroup"><button id="play" type="button" class="primary">Pause</button><button id="stepBtn" type="button">Step</button></div>
+      <div class="tgroup"><button id="restart" type="button">Restart growth</button><button id="undoBtn" type="button" disabled>Undo regrow</button><button id="redoBtn" type="button" disabled>Redo</button></div>
       <div class="speed"><label for="speed">Speed</label><input id="speed" type="range" min="1" max="31" step="1" value="8"><output id="speedOut"></output></div>
       <span id="genNow" role="status"></span>
     </div>
@@ -30,6 +43,7 @@
     </details>
     <div class="specbar">
       <input id="specText" type="text" value="Grown not drawn 2026" maxlength="120" aria-label="Specimen text">
+      <button id="dlPoster" type="button">Download poster (PNG)</button>
       <button id="copySvg" type="button">Copy specimen SVG</button>
       <button id="copyJson" type="button">Copy glyph bitmaps (JSON)</button>
     </div>
@@ -40,10 +54,10 @@
   <div class="bench">
     <form class="controls" id="controls" autocomplete="off">
       <div class="projrow">
-        <div class="presetline"><label for="presetSel">Preset</label><select id="presetSel"></select></div>
-        <div class="btnrow"><button type="button" id="presetSave">Save as preset…</button><button type="button" id="presetDel" disabled>Delete preset</button></div>
+        <div class="presetline"><label for="presetSel">Start from a preset</label><select id="presetSel"></select></div>
+        <div class="btnrow small"><button type="button" id="presetSave" class="ghost">Save as preset…</button><button type="button" id="presetDel" class="ghost" disabled>Delete preset</button><button type="button" id="presetShare" class="ghost">Copy share link</button><button type="button" id="projSave" class="ghost">Save project</button><button type="button" id="projOpen" class="ghost">Open project…</button></div>
         <div class="btnrow" id="presetNameRow" hidden><input id="presetName" type="text" maxlength="40" placeholder="Preset name" aria-label="Preset name"><button type="button" id="presetOk">Save</button><button type="button" id="presetCancel">Cancel</button></div>
-        <div class="btnrow"><button type="button" id="projSave">Save project</button><button type="button" id="projOpen">Open project…</button><input id="projFile" type="file" accept=".json,application/json" hidden></div>
+        <input id="projFile" type="file" accept=".json,application/json" hidden>
         <p class="sub" id="projMsg" role="status"></p>
       </div>
       <div class="scope">
@@ -320,7 +334,7 @@
         <summary>Display</summary>
         <div class="grp-body">
           <div class="chips" id="style" role="group" aria-label="Cell shape"></div>
-          <label class="check"><input id="showSeed" type="checkbox" checked><span>Tint the skeleton in the glyph cards</span></label>
+          <label class="check"><input id="showSeed" type="checkbox"><span>Tint the skeleton in the glyph cards</span></label>
           <label class="check"><input id="pinPreview" type="checkbox" checked><span>On small screens, pin a preview at the top while you adjust</span></label>
         </div>
       </details>
@@ -404,7 +418,7 @@
         <span>Click a card to regrow, lock or edit that letter.</span>
       </div>
       <div class="grid" id="grid"></div>
-      <p class="foot">Legibility is scored on a blurred 16 × 20 copy of each glyph, close to the coarse detail people use to recognise letters, so fine cell texture is not penalised. Each reader reports how far the intended letter's probability beats the best other letter. The neural reader is a small network trained on 214 fonts grown with these automata; the template matcher compares against your system fonts; Tesseract reads each glyph as a word. Lookalikes that fonts share (I l 1, O 0 o, C c and similar) count as one answer. Alternates cycle as you type through the font's contextual alternates feature, and the specimen above shows the same cycling and spacing as the font file.</p>
+      <p class="foot">Each reader scores how far the intended letter beats the best other answer; lookalikes that fonts share (I l 1, O 0 o, C c and similar) count as one. The custom reader is a small network distilled from Tesseract and PaddleOCR, so it carries their judgement at a fraction of the cost; the original neural reader and the template matcher look at a blurred 16 × 20 copy, so fine cell texture is not penalised. Alternates cycle as you type through the font's contextual alternates, and the specimen shows the same cycling and spacing as the font file.</p>
       <p class="foot">Bundled skeleton fonts, subset and renamed for this page: Poppins, Inter, Carlito and Caladea (SIL Open Font License 1.1); TeX Gyre Schola, Bonum, Cursor and Chorus (GUST Font License); GNU Unifont (SIL OFL 1.1 or GPL 2+ with font exception).</p>
     </section>
   </div>

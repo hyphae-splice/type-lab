@@ -25,8 +25,8 @@ modified versions that keep Reserved Font Names. The original copyright notice i
 
 | File | Project | Licence |
 |---|---|---|
-| `tesseract.min.js`, `worker.min.js` | [Tesseract.js](https://github.com/naptha/tesseract.js) 5.1.1 | Apache 2.0 — [Apache-2.0-tesseract.js.txt](licenses/Apache-2.0-tesseract.js.txt) |
-| `core/*.wasm.js` | [tesseract.js-core](https://github.com/naptha/tesseract.js-core) 5.1.1, a WebAssembly build of [Tesseract](https://github.com/tesseract-ocr/tesseract) | Apache 2.0 — [Apache-2.0-tesseract.js-core.txt](licenses/Apache-2.0-tesseract.js-core.txt) |
+| `tesseract.min.js`, `worker.min.js` | [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0 | Apache 2.0 — [Apache-2.0-tesseract.js.txt](licenses/Apache-2.0-tesseract.js.txt) |
+| `core/*.wasm.js` | [tesseract.js-core](https://github.com/naptha/tesseract.js-core) 7.0.0, a WebAssembly build of [Tesseract](https://github.com/tesseract-ocr/tesseract) | Apache 2.0 — [Apache-2.0-tesseract.js-core.txt](licenses/Apache-2.0-tesseract.js-core.txt) |
 | `lang/eng.traineddata.gz` | English `4.0.0_best_int` data from [tessdata](https://github.com/tesseract-ocr/tessdata), packaged as `@tesseract.js-data/eng` | Apache 2.0 |
 
 ## PaddleOCR (`vendor/onnxruntime/`, `vendor/paddleocr/`)

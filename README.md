@@ -4,7 +4,7 @@ Typefaces grown by cellular automata, checked by machine readers, exported as re
 
 **Live:** https://hyphae-splice.github.io/type-lab/
 
-Each letter starts as a skeleton: traced from a font, mutated from one, or searched from wild pen strokes with no font at all. A cellular automaton grows it inside a band around that skeleton: Lenia, Conway's Life, a Life-like rule, Gray–Scott reaction–diffusion or budding "bulbs". After every generation, readers check that the letter still reads as itself. The default is a small custom reader distilled from Tesseract and PaddleOCR; the two OCR engines themselves are optional. Growth that drops a letter below the legibility floor is refused. You can then reshape the result, set it in a proof sheet and download a TrueType font, a variable font or a whole family.
+Each letter starts as a skeleton: traced from a font, mutated from one, or searched from wild pen strokes with no font at all. A cellular automaton grows it inside a band around that skeleton (by default the Life-like Coral rule): Lenia, Conway's Life, a Life-like rule, Gray–Scott reaction–diffusion or budding "bulbs". After every generation, readers check that the letter still reads as itself. The default is a small custom reader distilled from Tesseract and PaddleOCR; the two OCR engines themselves are optional. Growth that drops a letter below the legibility floor is refused. You can then reshape the result, set it in a proof sheet and download a TrueType font, a variable font or a whole family.
 
 ## What it does
 
@@ -38,13 +38,15 @@ pip install playwright fonttools && python3 -m playwright install chromium
 python3 tests/test_page.py         # end-to-end checks in headless Chromium
 ```
 
+GitHub Actions runs the same build and tests on every push and pull request (`.github/workflows/test.yml`), and fails if the committed `index.html` is out of date with `src/`.
+
 | Path | What it is |
 |---|---|
 | `index.html` | The built page (what GitHub Pages serves) |
 | `src/` | Page source: `body.html`, `base.css`, `extra.css`, `app.js` |
 | `train/` | Original reader training (`gen.py`, `fit.py`, `export.py`), skeleton font subsetting (`subset_seeds.py`) and their outputs (`model.json`, `seed_fonts.json`) |
 | `train/distill/` | Distillation pipeline: harvest glyphs from the page, label them with Tesseract and PaddleOCR, and train the custom reader and the seed-failure predictor (outputs in `train/custom_reader.json`, `fail_model.json`); the neural growth automaton is experimental |
-| `vendor/tesseract/` | Tesseract.js 5.1.1, its LSTM WebAssembly core, and English `best_int` data |
+| `vendor/tesseract/` | Tesseract.js 7.0.0, its LSTM WebAssembly cores, and English `best_int` data |
 | `vendor/onnxruntime/`, `vendor/paddleocr/` | ONNX Runtime Web 1.31.1 and the PaddleOCR PP-OCRv4 recogniser |
 | `tests/test_page.py` | End-to-end test in headless Chromium |
 | `docs/` | Guides and design notes |

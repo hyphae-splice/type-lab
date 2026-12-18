@@ -5,8 +5,13 @@ This guide follows a typical session from top to bottom.
 
 ## 1. Watch it grow
 
-When the page opens it grows the default alphabet: Lenia on a 64 × 80 grid, traced from your
-system sans. The specimen at the top shows your text set in the letters as they grow. Below it:
+When the page opens it grows the default alphabet: the Life-like **Coral** rule (B3/S45678) on a
+64 × 80 grid, traced from your system sans. A loading screen shows the first letter growing and counts
+the letters as they finish; *Skip* closes it early and the rest keep growing in the page. Coral was
+chosen because it is fast (about 2.5 s for the alphabet, against 11–18 s for Lenia) and reads well:
+62 of 62 letters, 82% mean legibility. Lenia is still one click away as the *Lenia stipple* preset.
+
+The specimen at the top shows your text set in the letters as they grow. Below it:
 
 - **Pause / Play**, **Step one generation**, **Restart growth** and a **Speed** slider ("instant" at the far right).
 - **Undo regrow / Redo** go back to (and forward from) the last six complete alphabets, with the settings that made them.
@@ -20,7 +25,8 @@ Hover a card for the detail from each reader.
 
 At the top of the controls:
 
-- **Preset** applies a complete recipe: Lenia stipple, Marquee bulbs, Chiselled facets, Coral maze, Ball terminals or Typewriter grit. **Save as preset…** keeps your own (stored in this browser and in project files).
+- **Start from a preset** applies a complete recipe: Coral crust (the default), Lenia stipple, Marquee bulbs, Chiselled facets, Coral maze, Ball terminals, Typewriter grit, Wild script or Mutant serif. **Save as preset…** keeps your own (stored in this browser and in project files).
+- **Copy share link** copies an address that opens the page with your current settings. The link carries the recipe, not the grown letters, so whoever opens it grows the same settings themselves. A share link takes priority over the session saved in that browser.
 - **Save project / Open project…** download and reopen everything (settings, letters, hand edits, spacing, presets and an uploaded skeleton font) as a `.atl.json` file. Your session is also saved in the browser automatically; "Start fresh" on the restore message goes back to the defaults.
 - **Apply changes to** limits regrowth to capitals, lowercase or digits and punctuation, so you can mix automata in one font.
 
@@ -52,7 +58,7 @@ See [Readers and OCR](ocr.md) for how they compare.
 - **Mutated font skeletons** turn the font skeleton into joints and strokes, then move joints, bend strokes and drop short ones. They change it as far as the readers allow; *How far to mutate* sets how much change the search is rewarded for.
 - **Wild strokes** are searched from random curved pen strokes, with no font involved, until the readers agree each letter reads. *Most strokes per letter* caps the count.
 
-Both wild sources share a style across the alphabet, so the letters belong together: stroke weight, curviness (or smoothing), lean, and *Push away from known fonts*, which penalises shapes that look like the template fonts. Choosing a wild source starts a search. Letters are searched one at a time, with a progress panel that shows each letter's best candidate as it is found; you can keep working, or stop early. Then **Choose skeletons** shows several candidates per letter, ranked by how many readers read them (hover for each reader's verdict). Pick one per letter, or keep the font skeleton, and **Grow with these skeletons**. *Search again* on a row re-searches just that letter, and *New wild skeleton* in the letter inspector does the same from a glyph card. Wild skeletons are saved in projects and undo, and they work on every grid size.
+Both wild sources share a style across the alphabet, so the letters belong together: stroke weight, curviness (or smoothing), lean, and *Push away from known fonts*, which penalises shapes that look like the template fonts. Choosing a wild source starts a search. The search runs in background workers (one per spare processor core), so the page stays responsive; a progress panel shows each letter's best candidate as it arrives, and you can keep working or stop early. Related letters share their search: once *b* has a skeleton, *d*, *p* and *q* start from mirrored and flipped copies of it, and *n*, *h*, *m* and *u* likewise, which makes families of letters look alike and saves time. Accented letters and the cedilla are composed from the wild base letter plus the font's accent, so *é* matches your wild *e*. Then **Choose skeletons** shows several candidates per letter, ranked by how many readers read them (hover for each reader's verdict). Pick one per letter, or keep the font skeleton, and **Grow with these skeletons**. **More like this** under a candidate breeds new candidates from it (small mutations of that shape) when one is close to what you want. *Search again* on a row re-searches just that letter, and *New wild skeleton* in the letter inspector does the same from a glyph card. Wild skeletons are saved in projects and undo, and they work on every grid size.
 
 The rest of the section applies to every source. Pick a skeleton font, or upload one. Then choose the seed type (centreline, outline, stripes, points or solid), the character set (Basic: 74 characters, or Latin-1: 191), skeleton weight, spur pruning and the random seed.
 
@@ -105,13 +111,18 @@ and the variable axes. Variable fonts leave out alternates unless you include th
 the file about a third of the size. A faceted variable font fixes growth and cell size at your
 current settings and keeps Width, Slant and Round corners as axes.
 
+**Download poster (PNG)**, under the specimen text, draws an A-proportioned specimen sheet (2480 × 3508 px, A4 at 300 dpi): the family name, the full character set, your specimen text and a caption saying which rule, how many generations and which skeleton grew it. With the Lights display it is drawn on the night backdrop.
+
 *Copy specimen SVG* and *Copy glyph bitmaps (JSON)* copy the specimen and raw letters to the clipboard.
+
+Variable fonts with a Width axis also get `GPOS` kerning whose values follow the width: at width 70 a pair kerns 70% as much as at 100, and at 130 it kerns 130% as much. The legacy `kern` table, which cannot vary, keeps the default values for older software.
 
 ## Tips
 
+- The **Theme** button in the header switches between the system setting, light and dark.
 - Lenia gives the richest texture. Raise the growth band and generations for heavier letters.
 - Reaction–diffusion is the slowest model; try the 32 × 40 grid first.
 - Script skeletons (Chancery) are hard for every reader. Lower the floor or lock the letters you like.
 - Tesseract and PaddleOCR make growth several times slower. The custom reader gives you most of their judgement at a fraction of the cost. Use the real engines for a final check, or turn them on before choosing wild skeletons, so their votes appear in the picker.
-- Wild searches take about a second per letter at the default effort. Search one case at a time with *Apply changes to*, or one letter from the inspector.
+- Wild searches take about a second per letter at the default effort, divided across the background workers. Search one case at a time with *Apply changes to*, or one letter from the inspector.
 - If a regrow ruins letters you liked, press **Undo regrow**.

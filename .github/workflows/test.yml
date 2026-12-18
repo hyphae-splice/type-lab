@@ -1,0 +1,27 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Playwright and fontTools
+        run: |
+          pip install playwright fonttools
+          python -m playwright install --with-deps chromium
+      - name: Build index.html and check it is up to date
+        run: |
+          python3 build.py
+          git diff --exit-code --stat index.html || (echo "index.html is out of date: run python3 build.py and commit it" && exit 1)
+      - name: Run the page tests
+        run: python3 tests/test_page.py

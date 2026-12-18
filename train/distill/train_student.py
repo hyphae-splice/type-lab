@@ -34,7 +34,7 @@ def targets(d):
     n = len(y)
     rng = np.random.default_rng(1)
     onehot = np.zeros((n, NC + 1), np.float32)
-    true = np.where((kind == 0) | (kind == 1) | (kind == 2) | (kind == 3), GARB, y)   # synthetic: the teachers decide
+    true = np.where((kind == 0) | (kind == 1) | (kind == 2) | (kind == 3) | (kind == 4), GARB, y)   # synthetic: the teachers decide
     onehot[np.arange(n), true] = 1
     w_true = np.where(kind == 0, 0.5, np.where(kind == 20, 0.15, np.where(kind >= 10, 0.25, 0.2))).astype(np.float32)[:, None]
     cls = w_true * onehot + (1 - w_true) * 0.5 * (tess + pad)

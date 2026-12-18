@@ -7,12 +7,12 @@ records how the engines are set up, how all the readers compare, and which other
 
 ## Tesseract in the page
 
-**Status: working.** Tesseract.js 5.1.1 is bundled in `vendor/tesseract/` and served with the site:
+**Status: working.** Tesseract.js 7.0.0 is bundled in `vendor/tesseract/` and served with the site:
 
 | File | Size | Purpose |
 |---|---|---|
 | `tesseract.min.js`, `worker.min.js` | 190 KB | API and web worker |
-| `core/tesseract-core-simd-lstm.wasm.js`, `core/tesseract-core-lstm.wasm.js` | 7.6 MB | WebAssembly engine, LSTM only; the SIMD build is used where the browser supports it |
+| `core/tesseract-core-relaxedsimd-lstm.wasm.js`, `core/tesseract-core-simd-lstm.wasm.js`, `core/tesseract-core-lstm.wasm.js` | about 11 MB | WebAssembly engine, LSTM only; the fastest build the browser supports is chosen at start-up (version 7 needs all three present) |
 | `lang/eng.traineddata.gz` | 2.9 MB | English `4.0.0_best_int` model |
 
 Nothing is downloaded until you tick *Tesseract OCR* under Legibility → Readers. The loader
@@ -39,12 +39,21 @@ All on the default alphabet (Lenia, 64 × 80, system sans), in headless Chrome w
 
 Punctuation is not checked by any reader, so Tesseract's whitelist leaves it out.
 
-### Upgrading
+### Version 7
 
-Tesseract.js is now at version 7. Version 5.1.1 is what the page was tested with. To upgrade, replace
-the files in `vendor/tesseract/` from the `tesseract.js`, `tesseract.js-core` and
-`@tesseract.js-data/eng` npm packages, update the CDN fallback version in `tessSource`, and run
-`tests/test_page.py`.
+The page moved from Tesseract.js 5.1.1 to 7.0.0 (core 7.0.0) in December 2026. On the Coral default
+alphabet both versions read the same 41 of 62 grown letters; version 7 started a little faster
+(0.6 s against 0.8 s) and read at the same speed (1.7 s against 1.6 s for 62 letters). The upgrade
+was kept for maintenance, not accuracy. Note that the npm `latest` tag of `tesseract.js-core` still
+pointed at 6.x at the time; version 7 of the API needs core 7, which adds the relaxed-SIMD build.
+
+To upgrade again, replace the files in `vendor/tesseract/` from the `tesseract.js`,
+`tesseract.js-core` and `@tesseract.js-data/eng` npm packages, update the CDN fallback version in
+`tessSource`, and run `tests/test_page.py`.
+
+The Coral default is harder for Tesseract than the old Lenia default (41 against 54 of 62), mostly
+because its crusty edges read as noise in single-character mode; the custom reader and PaddleOCR
+are less affected. The test suite's Tesseract threshold is 60% for this reason.
 
 ## PaddleOCR in the page
 
@@ -59,6 +68,7 @@ probability of its best frame, restricted to letters and digits.
 | Start-up from the bundled copy | about 2 s |
 | Full alphabet grown with neural, template and PaddleOCR | 59 s; 62 of 62 read |
 | Quantising the model to int8 | only 2% smaller (most weight is in convolutions that do not quantise); not used |
+| A smaller English-only model | PP-OCRv5's English recogniser would cut the download, but the copies we could reach were Git LFS pointers rather than the model, and no other host had it; PP-OCRv4 stays for now |
 
 ## Which reader is best?
 

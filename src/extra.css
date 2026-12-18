@@ -102,3 +102,40 @@ button.linkish{background:none;border:0;padding:0;color:var(--accent);text-decor
 .pickopt[aria-pressed=true],.pickopt[aria-pressed=true]:hover{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent);background:var(--bg);color:inherit}
 .pickagain{flex:none}
 .pickfoot{justify-content:flex-end}
+
+/* ---- header ---- */
+header.top{align-items:center}
+.brand{display:flex;flex-direction:column;gap:2px}
+header.top h1{font-size:clamp(18px,2.2vw,24px);letter-spacing:.06em}
+header.top .lede{font-size:14px;max-width:72ch}
+.toplinks{display:flex;align-items:center;gap:14px;font-size:14px}
+.toplinks a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--line)}
+.toplinks a:hover{border-color:var(--ink)}
+button.ghost{background:transparent;border-color:var(--line);color:var(--ink)}
+button.ghost:hover{border-color:var(--ink)}
+/* ---- transport ---- */
+.tgroup{display:inline-flex}
+.tgroup button{border-radius:0;margin-left:-1px}
+.tgroup button:first-child{border-radius:4px 0 0 4px;margin-left:0}
+.tgroup button:last-child{border-radius:0 4px 4px 0}
+.tgroup button:only-child{border-radius:4px}
+button:disabled{opacity:.38;cursor:default;border-style:dashed}
+button:disabled:hover{border-color:var(--line)}
+/* ---- side panel ---- */
+.presetline{flex-direction:column;align-items:stretch;gap:4px}
+.presetline select{width:100%}
+.btnrow.small button{font-size:13px;padding:5px 9px}
+@media (min-width:861px){.controls{padding-bottom:40px}}
+/* ---- loading screen ---- */
+.splash{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:var(--bg);transition:opacity .35s ease}
+.splash.out{opacity:0;pointer-events:none}
+.splash[hidden]{display:none}
+.splashcard{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:24px}
+#splashCv{width:120px;height:150px;image-rendering:pixelated;background:var(--surface);border:1px solid var(--line);border-radius:6px}
+.splashtitle{font-family:var(--display);font-weight:700;letter-spacing:.06em;text-transform:uppercase;font-size:18px;margin:6px 0 0}
+.splashmsg{color:var(--muted);margin:0;font-size:14px;min-height:1.4em}
+.splash progress{width:220px;height:6px;accent-color:var(--accent)}
+@media (prefers-reduced-motion:reduce){.splash{transition:none}}
+
+.pickcell{display:flex;flex-direction:column;align-items:center;gap:3px}
+.pickmore{font-size:11px;padding:2px 6px}

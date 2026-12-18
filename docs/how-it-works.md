@@ -25,7 +25,12 @@ as joints and strokes:
   point (curviness limits how far the middle point leaves the chord), adds, removes or moves a stroke.
   The score rewards readability and penalises extra strokes.
 
-Both are hill-climbed with the custom reader (`searchLetter`), with several restarts per letter. The
+Both are hill-climbed with the custom reader (`makeSearch` and `searchCore`), with several restarts per letter.
+The search runs in a pool of Web Workers built from the search functions' own source (`WORKER_FNS`), one per spare
+core; OCR polishing and voting stay on the main thread, where the engines live. Related letters seed each other
+(`RELATED`, `relatedStarts`): a finished *b* becomes a mirrored start for *d*, a flipped one for *p* and *q*, and so on
+for *n h m u*. Letters are searched in an order (`WILD_ROOTS`) that puts those roots first. *More like this* restarts
+the search from one chosen skeleton (breeding). The
 template matcher's confidence is subtracted when *Push away from known fonts* is on. Distinct
 candidates are kept, every enabled reader votes on them (`verifyCandidate`), and the picker shows them
 ranked by votes. Stroke weight, curviness and lean are drawn the same way for every letter (`renderSkel`).
@@ -137,6 +142,7 @@ corner with a quadratic curve that starts a fraction of the way along both edges
 
 - `glyf` outlines. Cells are traced and merged into outlines; reshaped cells become squares or circles of 8 off-curve points; facets become polygons. Where every cell is full size and fully grown or absent, reshaped letters stay merged outlines.
 - `cmap` format 4, `hmtx`, area-based spacing, and a legacy `kern` table built from the envelopes.
+- Variable fonts with a Width axis add `GPOS` pair kerning (`gposKern`): PairPos format 1 with an X-advance device table per value, pointing into an item variation store in `GDEF` 1.3. Two regions on the width axis carry ±30% of each value, so kerning scales with width as the outlines do.
 - `GSUB` `calt`, which cycles alternates as you type.
 - `COLR`/`CPAL` colour layers (skeleton in the accent colour), static fonts only.
 - `name` (with the licence and skeleton credit), `OS/2` Unicode ranges, and vertical metrics with typo = hhea and line gap 0.
